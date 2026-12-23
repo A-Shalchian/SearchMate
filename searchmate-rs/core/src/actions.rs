@@ -8,6 +8,14 @@ pub fn open(path: &str) {
     let _ = open::that_detached(path);
 }
 
+/// Our own explorer when it is installed, otherwise the one from Windows.
+pub fn show(path: &str) {
+    let ours = crate::system::explorer_exe().is_some_and(|exe| Command::new(exe).arg(path).spawn().is_ok());
+    if !ours {
+        show_in_explorer(path);
+    }
+}
+
 pub fn show_in_explorer(path: &str) {
     let _ = Command::new("explorer").arg(format!("/select,{path}")).spawn();
 }
@@ -52,7 +60,7 @@ impl Action {
     pub fn run(&self, path: &str) {
         match self {
             Action::Open => open(path),
-            Action::Explorer => show_in_explorer(path),
+            Action::Explorer => show(path),
             Action::VsCode => open_in_vscode(path),
             Action::Terminal => open_terminal(path),
             Action::Copy => copy_path(path),

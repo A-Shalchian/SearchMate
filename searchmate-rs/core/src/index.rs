@@ -1,3 +1,4 @@
+use crate::config::{self, Old};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -54,6 +55,11 @@ pub fn default_roots() -> Vec<PathBuf> {
         .collect()
 }
 
+fn roots_from(old: &Old) -> Vec<PathBuf> {
+    let own: Vec<PathBuf> = old.paths.iter().filter(|p| p.exists()).cloned().collect();
+    if own.is_empty() || std::env::var_os("SEARCHMATE_ROOTS").is_some() { default_roots() } else { own }
+}
+
 fn slice(text: &str, start: u32, len: u16) -> &str {
     &text[start as usize..start as usize + len as usize]
 }
@@ -64,6 +70,12 @@ impl Index {
     }
 
     pub fn build_filtered(roots: &[PathBuf], filter: Filter, cancel: &AtomicBool) -> Index {
+        Self::build_without(roots, filter, &[], cancel)
+    }
+
+    /// Leaves out every folder and file whose name is in `excludes`.
+    pub fn build_without(roots: &[PathBuf], filter: Filter, excludes: &[String], cancel: &AtomicBool) -> Index {
+        let excludes: Arc<[String]> = excludes.into();
         let start = Instant::now();
         let mut index = Index::default();
         for (i, root) in roots.iter().enumerate() {
@@ -72,7 +84,7 @@ impl Index {
                 .enumerate()
                 .any(|(j, other)| i != j && root.starts_with(other) && (root != other || j < i));
             if !covered {
-                index.walk(root, filter, cancel);
+                index.walk(root, filter, excludes.clone(), cancel);
             }
         }
         index.entries.shrink_to_fit();
@@ -100,7 +112,7 @@ impl Index {
         format!("{dir}{sep}{}", self.name(e))
     }
 
-    fn walk(&mut self, root: &Path, filter: Filter, cancel: &AtomicBool) {
+    fn walk(&mut self, root: &Path, filter: Filter, excludes: Arc<[String]>, cancel: &AtomicBool) {
         let mut dir_ids: HashMap<Arc<Path>, u32> = HashMap::new();
         let walker = jwalk::WalkDir::new(root)
             .max_depth(MAX_DEPTH)
@@ -109,7 +121,10 @@ impl Index {
             .sort(true)
             .process_read_dir(move |_, _, _, children| {
                 children.retain(|c| match c {
-                    Ok(e) => keep(&e.file_name.to_string_lossy(), e.file_type.is_dir(), filter),
+                    Ok(e) => {
+                        let name = e.file_name.to_string_lossy();
+                        keep(&name, e.file_type.is_dir(), filter) && !excludes.iter().any(|x| *x == name)
+                    }
                     Err(_) => false,
                 });
             });
@@ -228,7 +243,8 @@ impl IndexHandle {
     pub fn build_in_background(&self, on_done: impl FnOnce(&Index) + Send + 'static) {
         let slot = self.0.clone();
         std::thread::spawn(move || {
-            let idx = Arc::new(Index::build(&default_roots()));
+            let old = config::old();
+            let idx = Arc::new(Index::build_without(&roots_from(&old), Filter::UserFiles, &old.excludes, &AtomicBool::new(false)));
             *slot.write().unwrap() = idx.clone();
             on_done(&idx);
         });

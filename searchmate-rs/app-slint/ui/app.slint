@@ -81,7 +81,7 @@ export component SearchWindow inherits Window {
     property <int> visible-rows: min(results.length, 8);
     property <length> list-h: results.length == 0 ? 0px : visible-rows * row-h + 2 * list-pad;
 
-    title: "SearchMate (Slint)";
+    title: "SearchMate";
     icon: @image-url("../../assets/icon.png");
     no-frame: true;
     always-on-top: true;

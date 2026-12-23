@@ -1,27 +1,50 @@
 use std::sync::Arc;
-use tray_icon::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
+use tray_icon::menu::{CheckMenuItem, Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem};
 use tray_icon::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum TrayCommand {
     Open,
+    OpenExplorer,
     RebuildIndex,
+    Startup,
+    MainExplorer,
+    Update,
     Quit,
 }
 
 pub struct Tray {
     _icon: TrayIcon,
+    startup: CheckMenuItem,
+    main_explorer: CheckMenuItem,
+    update: MenuItem,
+}
+
+impl Tray {
+    pub fn show_state(&self, startup: bool, main_explorer: bool) {
+        self.startup.set_checked(startup);
+        self.main_explorer.set_checked(main_explorer);
+    }
+
+    pub fn show_update(&self, text: &str, enabled: bool) {
+        self.update.set_text(text);
+        self.update.set_enabled(enabled);
+    }
 }
 
 /// Must be called on the thread that runs the window event loop: Windows sends the
 /// tray's messages to a hidden window owned by that thread.
 pub fn create(tooltip: &str, on_command: impl Fn(TrayCommand) + Send + Sync + 'static) -> Result<Tray, String> {
     let open = MenuItem::new("Open SearchMate", true, None);
-    let rebuild = MenuItem::new("Rebuild Index", true, None);
+    let explorer = MenuItem::new("Open file explorer", true, None);
+    let rebuild = MenuItem::new("Rebuild index", true, None);
+    let startup = CheckMenuItem::new("Start with Windows", true, false, None);
+    let main_explorer = CheckMenuItem::new("Use as main file explorer (Win+E)", true, false, None);
+    let update = MenuItem::new("Check for updates", true, None);
     let quit = MenuItem::new("Quit", true, None);
     let menu = Menu::new();
-    menu.append_items(&[&open, &rebuild, &PredefinedMenuItem::separator(), &quit])
-        .map_err(|e| e.to_string())?;
+    let (a, b, c) = (PredefinedMenuItem::separator(), PredefinedMenuItem::separator(), PredefinedMenuItem::separator());
+    menu.append_items(&[&open, &explorer, &a, &startup, &main_explorer, &b, &rebuild, &update, &c, &quit]).map_err(|e| e.to_string())?;
 
     let img = crate::icon::rgba();
     let icon = tray_icon::Icon::from_rgba(img.pixels, img.width, img.height).map_err(|e| e.to_string())?;
@@ -41,19 +64,20 @@ pub fn create(tooltip: &str, on_command: impl Fn(TrayCommand) + Send + Sync + 's
         }
     }));
 
-    let (open_id, rebuild_id, quit_id) = (open.id().clone(), rebuild.id().clone(), quit.id().clone());
+    let commands: Vec<(MenuId, TrayCommand)> = vec![
+        (open.id().clone(), TrayCommand::Open),
+        (explorer.id().clone(), TrayCommand::OpenExplorer),
+        (rebuild.id().clone(), TrayCommand::RebuildIndex),
+        (startup.id().clone(), TrayCommand::Startup),
+        (main_explorer.id().clone(), TrayCommand::MainExplorer),
+        (update.id().clone(), TrayCommand::Update),
+        (quit.id().clone(), TrayCommand::Quit),
+    ];
     MenuEvent::set_event_handler(Some(Arc::new(move |ev: MenuEvent| {
-        let cmd = if ev.id == open_id {
-            TrayCommand::Open
-        } else if ev.id == rebuild_id {
-            TrayCommand::RebuildIndex
-        } else if ev.id == quit_id {
-            TrayCommand::Quit
-        } else {
-            return;
-        };
-        on_command(cmd);
+        if let Some((_, command)) = commands.iter().find(|(id, _)| *id == ev.id) {
+            on_command(*command);
+        }
     })));
 
-    Ok(Tray { _icon: tray })
+    Ok(Tray { _icon: tray, startup, main_explorer, update })
 }

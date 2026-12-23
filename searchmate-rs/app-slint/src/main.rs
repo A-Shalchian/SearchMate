@@ -1,7 +1,8 @@
 #![windows_subsystem = "windows"]
 
-use searchmate_core::tray::{self, TrayCommand};
-use searchmate_core::{actions::Action, file_badge, glass, hotkey, idle, metrics, search, Hit, IndexHandle};
+use searchmate_core::tray::{self, Tray, TrayCommand};
+use searchmate_core::update::{self, Update};
+use searchmate_core::{actions::Action, config, file_badge, glass, hotkey, idle, metrics, search, single, system, Hit, IndexHandle};
 use slint::winit_030::{winit::event::WindowEvent, EventResult, WinitWindowAccessor};
 use slint::{Color, ComponentHandle, ModelRc, SharedString, VecModel};
 use std::cell::{Cell, RefCell};
@@ -10,9 +11,75 @@ use std::time::Duration;
 
 slint::include_modules!();
 
-const HOTKEY: &str = "ctrl+shift+Space";
+const HOTKEY: &str = "ctrl+Space";
+const SECOND_HOTKEY: &str = "ctrl+shift+Space";
+const UPDATE_EVERY: Duration = Duration::from_secs(24 * 60 * 60);
 const MAX_RESULTS: usize = 100;
 const IDLE_DELAY: Duration = Duration::from_secs(2);
+
+thread_local! {
+    static TRAY: RefCell<Option<Tray>> = const { RefCell::new(None) };
+    static FOUND: RefCell<Option<Update>> = const { RefCell::new(None) };
+}
+
+fn show_tray_state() {
+    TRAY.with_borrow(|tray| {
+        if let Some(tray) = tray {
+            tray.show_state(system::starts_with_windows(), system::is_main_explorer());
+        }
+    });
+}
+
+fn update_text(text: &str, enabled: bool) {
+    TRAY.with_borrow(|tray| {
+        if let Some(tray) = tray {
+            tray.show_update(text, enabled);
+        }
+    });
+}
+
+fn check_for_updates() {
+    std::thread::spawn(|| {
+        let found = update::check();
+        let _ = slint::invoke_from_event_loop(move || match found {
+            Ok(Some(new)) => {
+                update_text(&format!("Install update {}", new.version), true);
+                FOUND.set(Some(new));
+            }
+            Ok(None) => update_text(&format!("Up to date ({})", update::VERSION), true),
+            Err(_) => update_text("Can't check for updates. Try again", true),
+        });
+    });
+}
+
+fn update_clicked() {
+    let Some(new) = FOUND.with_borrow(|f| f.clone()) else {
+        update_text("Checking for updates…", false);
+        return check_for_updates();
+    };
+    update_text("Downloading update…", false);
+    std::thread::spawn(move || {
+        let done = update::install(&new);
+        let _ = slint::invoke_from_event_loop(move || match done {
+            Ok(()) => drop(slint::quit_event_loop()),
+            Err(e) => update_text(&format!("Update failed: {e}"), true),
+        });
+    });
+}
+
+fn toggle_startup() {
+    if let Ok(exe) = std::env::current_exe() {
+        let _ = system::start_with_windows(&exe, !system::starts_with_windows());
+    }
+    show_tray_state();
+}
+
+fn toggle_main_explorer() {
+    if let Some(exe) = system::explorer_exe() {
+        let _ = system::set_main_explorer(&exe, !system::is_main_explorer());
+    }
+    show_tray_state();
+}
 
 fn to_item(h: &Hit) -> ResultItem {
     let (badge, [r, g, b]) = file_badge(&h.name, h.is_dir);
@@ -67,6 +134,24 @@ fn start_indexing(index: &IndexHandle, weak: slint::Weak<SearchWindow>) {
 }
 
 fn main() -> Result<(), slint::PlatformError> {
+    if std::env::args().any(|a| a == "--undo-windows-settings") {
+        if let Ok(exe) = std::env::current_exe() {
+            let _ = system::start_with_windows(&exe, false);
+            let _ = system::set_main_explorer(&exe, false);
+        }
+        return Ok(());
+    }
+    let hidden = std::env::args().any(|a| a == "--hidden");
+    let woken: std::sync::Arc<std::sync::Mutex<Option<slint::Weak<SearchWindow>>>> = Default::default();
+    let to_show = woken.clone();
+    let first = single::first_copy("SearchMate.Search", move || {
+        if let Some(weak) = &*to_show.lock().unwrap() {
+            let _ = weak.upgrade_in_event_loop(|ui| show(&ui));
+        }
+    });
+    if !first {
+        return Ok(());
+    }
     // The software renderer skips loading the GPU driver: about 60 MB less RAM and a
     // faster cold start. SLINT_BACKEND still overrides it for comparisons.
     if std::env::var_os("SLINT_BACKEND").is_none() {
@@ -77,6 +162,7 @@ fn main() -> Result<(), slint::PlatformError> {
     }
 
     let ui = SearchWindow::new()?;
+    *woken.lock().unwrap() = Some(ui.as_weak());
     let index = IndexHandle::default();
     let hits: Rc<RefCell<Vec<Hit>>> = Rc::default();
 
@@ -156,25 +242,31 @@ fn main() -> Result<(), slint::PlatformError> {
         EventResult::Propagate
     });
 
-    let weak = ui.as_weak();
-    let _hotkey = hotkey::register(HOTKEY, move || {
-        let _ = weak.upgrade_in_event_loop(|ui| {
-            if ui.window().is_visible() {
-                hide(&ui);
-            } else {
-                show(&ui);
-            }
-        });
-    })
-    .map_err(|e| eprintln!("hotkey {HOTKEY} not registered: {e}"))
-    .ok();
+    let register = |keys: &str| {
+        let weak = ui.as_weak();
+        let toggle = move || {
+            let _ = weak.upgrade_in_event_loop(|ui| if ui.window().is_visible() { hide(&ui) } else { show(&ui) });
+        };
+        hotkey::register(keys, toggle).ok().map(|key| (key, keys.to_owned()))
+    };
+    let chosen = config::old().hotkey.unwrap_or_else(|| HOTKEY.into());
+    let hotkey = register(&chosen).or_else(|| register(SECOND_HOTKEY));
+    let hotkey_name = hotkey.as_ref().map_or("no shortcut, another app uses it", |(_, keys)| keys);
 
     let (weak, idx) = (ui.as_weak(), index.clone());
-    let _tray = tray::create(&format!("SearchMate (Slint) - {HOTKEY}"), move |cmd| {
+    let tray = tray::create(&format!("SearchMate - {hotkey_name}"), move |cmd| {
         let idx = idx.clone();
         let _ = weak.upgrade_in_event_loop(move |ui| match cmd {
             TrayCommand::Open => show(&ui),
             TrayCommand::RebuildIndex => start_indexing(&idx, ui.as_weak()),
+            TrayCommand::OpenExplorer => {
+                if let Some(exe) = system::explorer_exe() {
+                    let _ = std::process::Command::new(exe).spawn();
+                }
+            }
+            TrayCommand::Startup => toggle_startup(),
+            TrayCommand::MainExplorer => toggle_main_explorer(),
+            TrayCommand::Update => update_clicked(),
             TrayCommand::Quit => {
                 let _ = slint::quit_event_loop();
             }
@@ -182,7 +274,14 @@ fn main() -> Result<(), slint::PlatformError> {
     })
     .map_err(|e| eprintln!("tray icon not created: {e}"))
     .ok();
+    TRAY.set(tray);
+    show_tray_state();
+    check_for_updates();
+    let updates = slint::Timer::default();
+    updates.start(slint::TimerMode::Repeated, UPDATE_EVERY, check_for_updates);
 
-    show(&ui);
+    if !hidden {
+        show(&ui);
+    }
     slint::run_event_loop_until_quit()
 }

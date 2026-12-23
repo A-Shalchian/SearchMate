@@ -13,7 +13,7 @@ mod settings;
 mod tab;
 
 use pane::{Pane, Reveal, Step};
-use searchmate_core::{actions, dragdrop, drive, glass, icon::Rgba, idle, metrics, shell, winmenu};
+use searchmate_core::{actions, dragdrop, drive, glass, icon::Rgba, idle, metrics, shell, single, system, winmenu};
 use settings::Settings;
 use slint::platform::Key;
 use slint::winit_030::{EventResult, WinitWindowAccessor, winit::event::{MouseScrollDelta, WindowEvent}};
@@ -605,7 +605,14 @@ fn main() -> Result<(), slint::PlatformError> {
     if std::env::var_os("SLINT_BACKEND").is_none() {
         slint::BackendSelector::new().backend_name("winit".into()).renderer_name("software".into()).select()?;
     }
-    let folder = std::env::args_os().nth(1).map(PathBuf::from).filter(|p| p.is_dir());
+    let asked = args.first().map(|a| system::path_from_arg(a)).filter(|p| p.exists());
+    let file = asked.as_ref().filter(|p| p.is_file()).cloned();
+    let folder = match &file {
+        Some(file) => file.parent().map(Into::into),
+        None => asked,
+    };
+    // A second window with the same tabs would fight the first one over what to save.
+    let folder = if folder.is_none() && !single::claim("SearchMate.Tabs") { dirs::home_dir() } else { folder };
 
     let app = build(Settings::load(), folder)?;
     let styled = Cell::new(false);
@@ -636,7 +643,8 @@ fn main() -> Result<(), slint::PlatformError> {
     let view = app.settings.borrow().view;
     for pane in app.panes.iter().filter(|p| p.visible()) {
         pane.set_view(view);
-        pane.open_location(Reveal::Top);
+        let reveal = file.as_ref().map_or(Reveal::Top, |f| Reveal::Names(vec![tab::title(f)]));
+        pane.open_location(reveal);
     }
     app.ui.show()?;
     slint::run_event_loop()

@@ -1,11 +1,11 @@
 [package]
 name = "searchmate-egui"
-version = "0.1.0"
+version.workspace = true
 edition = "2024"
 
 [dependencies]
 eframe = { version = "0.38.0", default-features = false, features = ["glow", "default_fonts", "system_fonts", "clipboard"] }
-searchmate-core = { version = "0.1.0", path = "../core" }
+searchmate-core = { path = "../core" }
 
 [build-dependencies]
 embed-resource = "3.0.12"

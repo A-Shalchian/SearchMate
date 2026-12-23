@@ -1,11 +1,11 @@
 [package]
 name = "searchmate-explorer"
-version = "0.1.0"
+version.workspace = true
 edition = "2024"
 
 [dependencies]
 dirs = "7.0.0"
-searchmate-core = { version = "0.1.0", path = "../core" }
+searchmate-core = { path = "../core" }
 slint = { version = "1.19.1", features = ["raw-window-handle-06", "unstable-winit-030"] }
 
 [dev-dependencies]

@@ -2,9 +2,15 @@
 resolver = "2"
 members = ["core", "app-slint", "app-egui", "app-explorer"]
 
+[workspace.package]
+version = "2.0.0-beta.1"
+
 [profile.release]
 opt-level = 3
 lto = "thin"
 codegen-units = 4
 strip = true
 panic = "abort"
+
+[profile.dev]
+debug = 0

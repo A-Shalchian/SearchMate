@@ -1,10 +1,10 @@
 [package]
 name = "searchmate-slint"
-version = "0.1.0"
+version.workspace = true
 edition = "2024"
 
 [dependencies]
-searchmate-core = { version = "0.1.0", path = "../core" }
+searchmate-core = { path = "../core" }
 slint = { version = "1.19.1", features = ["raw-window-handle-06", "unstable-winit-030"] }
 
 [build-dependencies]

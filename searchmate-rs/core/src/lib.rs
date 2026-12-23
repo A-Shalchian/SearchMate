@@ -2,6 +2,7 @@ pub mod actions;
 pub mod archive;
 pub mod bulk;
 pub mod clipboard;
+pub mod config;
 pub mod dragdrop;
 pub mod drive;
 pub mod fileops;
@@ -13,10 +14,15 @@ pub mod index;
 pub mod metrics;
 pub mod search;
 pub mod shell;
+pub mod single;
 pub mod sizes;
+pub mod system;
 pub mod tray;
+pub mod update;
 pub mod watch;
 pub mod winmenu;
+
+pub const NAME: &str = "SearchMate";
 
 pub use index::{Entry, Index, IndexHandle};
 pub use search::{search, Hit};

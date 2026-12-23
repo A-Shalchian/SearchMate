@@ -1,0 +1,8 @@
+{
+  "name": "searchmate",
+  "version": "2.0.0-beta.1",
+  "description": "Fast file search and file explorer for Windows",
+  "author": "Arash Shalchian",
+  "license": "MIT",
+  "main": "none.js"
+}
