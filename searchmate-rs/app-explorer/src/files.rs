@@ -1,0 +1,337 @@
+use crate::pane::{Pane, Reveal};
+use crate::{App, count, on_ui_thread, with_app};
+use searchmate_core::fileops::{self, Mode, Progress, Report};
+use searchmate_core::{archive, bulk, clipboard, glass, metrics, shell};
+use slint::winit_030::WinitWindowAccessor;
+use slint::{ComponentHandle, Timer};
+use std::cell::{Cell, RefCell};
+use std::collections::VecDeque;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::Ordering::Relaxed;
+use std::time::{Duration, Instant};
+
+const PROGRESS_EVERY: Duration = Duration::from_millis(100);
+const MAX_UNDO: usize = 50;
+
+pub enum Job {
+    Paste { sources: Vec<PathBuf>, dest: PathBuf, mode: Mode },
+    MoveBack(Vec<(PathBuf, PathBuf)>),
+    Recycle(Vec<PathBuf>),
+    Rename { pairs: Vec<(PathBuf, PathBuf)>, back: bool },
+    Zip(Vec<PathBuf>),
+    Unzip(PathBuf),
+}
+
+enum Undo {
+    Move(Vec<(PathBuf, PathBuf)>),
+    Create(Vec<PathBuf>),
+    Rename(Vec<(PathBuf, PathBuf)>),
+}
+
+#[derive(Default)]
+pub struct Files {
+    waiting: RefCell<VecDeque<Job>>,
+    progress: RefCell<Option<Arc<Progress>>>,
+    undo: RefCell<Vec<Undo>>,
+    quit_when_done: Cell<bool>,
+}
+
+impl App {
+    pub fn busy(&self) -> bool {
+        self.files.progress.borrow().is_some()
+    }
+
+    pub fn note(&self, text: impl AsRef<str>) {
+        self.pane().note(text);
+    }
+
+    pub fn window_handle(&self) -> isize {
+        self.ui.window().with_winit_window(|w| glass::hwnd(w)).unwrap_or(0)
+    }
+
+    fn mark_cut(&self, paths: Vec<PathBuf>) {
+        for pane in &self.panes {
+            pane.rows.set_cut(paths.clone());
+        }
+    }
+
+    pub fn copy_files(&self, cut: bool) {
+        let paths = self.pane().selected_paths();
+        if paths.is_empty() {
+            return;
+        }
+        if !clipboard::set_files(&paths, cut) {
+            return self.note("Another app is using the clipboard. Try again.");
+        }
+        self.note(format!("{} ready to {}", count(paths.len(), "item"), if cut { "move" } else { "copy" }));
+        self.mark_cut(if cut { paths } else { Vec::new() });
+    }
+
+    pub fn paste(&self) {
+        let Some((sources, cut)) = clipboard::files() else { return self.note("No files on the clipboard") };
+        if cut {
+            clipboard::clear();
+            self.mark_cut(Vec::new());
+        }
+        let mode = if cut { Mode::Move } else { Mode::Copy };
+        self.start(Job::Paste { sources, dest: self.pane().path(), mode });
+    }
+
+    pub fn recycle(&self) {
+        let paths = self.pane().selected_paths();
+        if !paths.is_empty() {
+            self.start(Job::Recycle(paths));
+        }
+    }
+
+    pub fn zip(&self) {
+        let paths = self.pane().selected_paths();
+        if !paths.is_empty() {
+            self.start(Job::Zip(paths));
+        }
+    }
+
+    pub fn unzip(&self) {
+        let paths = self.pane().selected_paths();
+        if let [path] = &paths[..] {
+            self.start(Job::Unzip(path.clone()));
+        }
+    }
+
+    pub fn undo(&self) {
+        let last = self.files.undo.borrow_mut().pop();
+        match last {
+            Some(Undo::Move(pairs)) => self.start(Job::MoveBack(pairs.into_iter().map(|(from, to)| (to, from)).collect())),
+            Some(Undo::Create(paths)) => self.start(Job::Recycle(paths)),
+            Some(Undo::Rename(pairs)) => {
+                let pairs = pairs.into_iter().map(|(from, to)| (to, from)).collect();
+                self.start(Job::Rename { pairs, back: true });
+            }
+            None => self.note("Nothing to undo"),
+        }
+    }
+
+    fn remember(&self, undo: Undo) {
+        let mut stack = self.files.undo.borrow_mut();
+        stack.push(undo);
+        if stack.len() > MAX_UNDO {
+            stack.remove(0);
+        }
+    }
+
+    pub fn cancel_job(&self) {
+        self.files.waiting.borrow_mut().clear();
+        if let Some(progress) = &*self.files.progress.borrow() {
+            progress.cancel.store(true, Relaxed);
+        }
+    }
+
+    /// Quitting in the middle of a copy would leave half of it behind.
+    pub fn quit(&self) {
+        if self.busy() {
+            self.files.quit_when_done.set(true);
+            self.note("Closing when the current file work is done. Press Cancel to stop it now.");
+        } else {
+            self.save_now();
+            let _ = slint::quit_event_loop();
+        }
+    }
+
+    pub fn start(&self, job: Job) {
+        if self.busy() {
+            return self.files.waiting.borrow_mut().push_back(job);
+        }
+        let progress = Arc::new(Progress::default());
+        *self.files.progress.borrow_mut() = Some(progress.clone());
+        let owner = self.window_handle();
+        self.show_progress_later();
+        std::thread::spawn(move || {
+            let started = Instant::now();
+            let report = run(&job, owner, &progress);
+            metrics::report("file_job", format!("{:.0} ms", started.elapsed().as_secs_f64() * 1000.0));
+            on_ui_thread(move |app| app.finished(job, report));
+        });
+    }
+
+    /// Blocks the window until the job is done.
+    pub fn run_now(&self, job: Job) {
+        let report = run(&job, self.window_handle(), &Progress::default());
+        self.show_result(job, report);
+    }
+
+    fn show_progress_later(&self) {
+        Timer::single_shot(PROGRESS_EVERY, || {
+            with_app(|app| {
+                let Some(p) = app.files.progress.borrow().clone() else { return };
+                let (done, total) = (p.done_bytes.load(Relaxed), p.total_bytes.load(Relaxed));
+                app.ui.set_busy(true);
+                app.ui.set_progress(if total == 0 { 0.0 } else { done as f32 / total as f32 });
+                if !app.files.quit_when_done.get() {
+                    app.note(if total == 0 {
+                        "Working…".to_owned()
+                    } else {
+                        format!(
+                            "{} of {}, {} of {}",
+                            shell::format_size(done),
+                            shell::format_size(total),
+                            p.done_files.load(Relaxed),
+                            count(p.total_files.load(Relaxed) as usize, "file"),
+                        )
+                    });
+                }
+                app.show_progress_later();
+            })
+        });
+    }
+
+    fn finished(&self, job: Job, report: Report) {
+        *self.files.progress.borrow_mut() = None;
+        self.ui.set_busy(false);
+        self.show_result(job, report);
+        let next = self.files.waiting.borrow_mut().pop_front();
+        match next {
+            Some(job) => self.start(job),
+            None if self.files.quit_when_done.get() => self.quit(),
+            None => self.check_idle(),
+        }
+    }
+
+    fn show_result(&self, job: Job, report: Report) {
+        let done = count(report.finished.len(), "item");
+        let pairs = report.finished.clone();
+        let made: Vec<PathBuf> = pairs.iter().map(|p| p.1.clone()).collect();
+        let (said, undo) = match job {
+            Job::Paste { mode: Mode::Move, .. } => (format!("Moved {done}"), Some(Undo::Move(pairs))),
+            Job::Paste { mode: Mode::Copy, .. } => (format!("Copied {done}"), Some(Undo::Create(made.clone()))),
+            Job::Rename { back: false, .. } => (format!("Renamed {done}"), Some(Undo::Rename(pairs))),
+            Job::Rename { back: true, .. } => (format!("Renamed {done} back"), None),
+            Job::Zip(_) => (made.first().map(|p| format!("Made {}", name_of(p))).unwrap_or_default(), Some(Undo::Create(made.clone()))),
+            Job::Unzip(_) => {
+                (made.first().map(|p| format!("Extracted to {}", name_of(p))).unwrap_or_default(), Some(Undo::Create(made.clone())))
+            }
+            Job::MoveBack(_) => (format!("Moved {done} back"), None),
+            Job::Recycle(_) => (format!("Moved {done} to the Recycle Bin"), None),
+        };
+        if let Some(undo) = undo.filter(|_| !made.is_empty()) {
+            self.remember(undo);
+        }
+        let said = match report.failed.first() {
+            Some((path, why)) => {
+                let more = if report.failed.len() > 1 { format!(" and {} more", report.failed.len() - 1) } else { String::new() };
+                format!("{said}. Failed: {}{more}. {why}", name_of(path)).trim_start_matches(". ").to_owned()
+            }
+            None if report.cancelled => format!("Cancelled. {said}").trim_end().to_owned(),
+            None if report.used_windows => "Done".into(),
+            None => said,
+        };
+        self.note(&said);
+        if self.asleep.get() {
+            return;
+        }
+        for pane in self.panes.iter().filter(|p| p.visible()) {
+            let here = pane.path();
+            let names: Vec<String> = made.iter().filter(|p| p.parent() == Some(&here)).map(|p| name_of(p)).collect();
+            let said = if pane.is_active() { &said[..] } else { "" };
+            pane.after_change(if names.is_empty() { Reveal::Same } else { Reveal::Names(names) }, said);
+        }
+    }
+
+    pub fn new_folder(&self) {
+        let (dir, side) = (self.pane().path(), self.pane().side);
+        std::thread::spawn(move || {
+            let result = fileops::new_folder(&dir);
+            on_ui_thread(move |app| {
+                let pane = &app.panes[side];
+                match result {
+                    Ok(path) => {
+                        app.remember(Undo::Create(vec![path.clone()]));
+                        if pane.path() == dir {
+                            pane.after_change(Reveal::Rename(name_of(&path)), "");
+                        }
+                    }
+                    Err(e) => pane.note(format!("Can't create a folder here. {e}")),
+                }
+            });
+        });
+    }
+}
+
+fn run(job: &Job, owner: isize, progress: &Progress) -> Report {
+    match job {
+        Job::Paste { sources, dest, mode } => fileops::paste(sources, dest, *mode, owner, progress),
+        Job::MoveBack(pairs) => fileops::transfer(pairs.clone(), Mode::Move, owner, progress),
+        Job::Recycle(paths) => fileops::recycle(paths, owner),
+        Job::Rename { pairs, .. } => bulk::rename_all(pairs),
+        Job::Zip(paths) => archive::compress(paths, progress),
+        Job::Unzip(path) => archive::extract(path, progress),
+    }
+}
+
+impl Pane {
+    pub fn start_rename(&self) {
+        let [row] = self.rows.selected()[..] else { return };
+        let Some(path) = self.rows.path(row) else { return };
+        let name = name_of(&path);
+        let stem = bulk::split_name(&name, self.rows.items()[row].is_dir).0.len();
+        *self.renaming.borrow_mut() = Some(path);
+        self.ui.set_rename_id(self.ui.get_rename_id() + 1);
+        self.ui.set_rename_stem(stem as i32);
+        self.ui.reveal(row as i32);
+        self.ui.set_renaming(row as i32);
+    }
+
+    pub fn stop_rename(&self) {
+        *self.renaming.borrow_mut() = None;
+        if self.ui.get_renaming() >= 0 {
+            self.ui.set_renaming(-1);
+            if self.is_active() {
+                self.ui.focus_list();
+            }
+            self.catch_up();
+        }
+    }
+
+    pub fn finish_rename(&self, id: i32, name: &str) {
+        if id != self.ui.get_rename_id() {
+            return;
+        }
+        let Some(from) = self.renaming.borrow_mut().take() else { return };
+        let side = self.side;
+        // The text box that called this is still running, so it can only be removed afterwards.
+        Timer::single_shot(Duration::ZERO, move || {
+            with_app(|app| {
+                let pane = &app.panes[side];
+                if pane.ui.get_rename_id() == id {
+                    pane.stop_rename();
+                }
+            })
+        });
+        let name = name.trim_start().to_owned();
+        if name == name_of(&from) {
+            return;
+        }
+        if let Err(why) = fileops::check_name(&name) {
+            return self.note(why);
+        }
+        std::thread::spawn(move || {
+            let to = from.with_file_name(&name);
+            let result = fileops::rename(&from, &to);
+            on_ui_thread(move |app| {
+                let pane = &app.panes[side];
+                match result {
+                    Ok(()) => {
+                        app.remember(Undo::Move(vec![(from, to)]));
+                        pane.after_change(Reveal::Names(vec![name.clone()]), &format!("Renamed to {name}"));
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => pane.note(format!("{name} already exists here")),
+                    Err(e) => pane.note(format!("Can't rename. {e}")),
+                }
+            });
+        });
+    }
+}
+
+fn name_of(path: &Path) -> String {
+    path.file_name().unwrap_or(path.as_os_str()).to_string_lossy().into_owned()
+}

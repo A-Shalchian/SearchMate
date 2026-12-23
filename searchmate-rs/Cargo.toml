@@ -1,0 +1,10 @@
+[workspace]
+resolver = "2"
+members = ["core", "app-slint", "app-egui", "app-explorer"]
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 4
+strip = true
+panic = "abort"

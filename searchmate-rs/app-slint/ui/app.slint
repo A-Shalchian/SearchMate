@@ -1,0 +1,203 @@
+export struct ResultItem {
+    name: string,
+    path: string,
+    badge: string,
+    tint: color,
+}
+
+component ResultRow inherits Rectangle {
+    in property <ResultItem> item;
+    in property <bool> selected;
+    callback clicked();
+
+    height: 40px;
+    border-radius: 8px;
+    background: selected ? #ffffff1c : touch.has-hover ? #ffffff0c : transparent;
+    animate background { duration: 80ms; }
+
+    touch := TouchArea {
+        clicked => { root.clicked(); }
+    }
+
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 12px;
+        spacing: 10px;
+
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 30px;
+                height: 20px;
+                border-radius: 5px;
+                background: item.tint.with-alpha(0.14);
+                Text {
+                    text: item.badge;
+                    color: item.tint;
+                    font-size: 8.5px;
+                    font-weight: 700;
+                }
+            }
+        }
+
+        VerticalLayout {
+            alignment: center;
+            spacing: 0px;
+            Text {
+                text: item.name;
+                color: #ffffffeb;
+                font-size: 13px;
+                overflow: elide;
+            }
+            Text {
+                text: item.path;
+                color: #ffffff6b;
+                font-size: 10.5px;
+                overflow: elide;
+            }
+        }
+    }
+}
+
+export component SearchWindow inherits Window {
+    in property <[ResultItem]> results;
+    in property <string> status;
+    in-out property <int> selected: 0;
+    in-out property <string> query <=> input.text;
+
+    callback query-changed(string);
+    callback activate(int, bool, bool, bool);
+    callback copy-path(int);
+    callback dismiss();
+
+    public function focus-input() {
+        input.focus();
+        input.select-all();
+    }
+
+    property <length> bar-h: 52px;
+    property <length> row-h: 40px;
+    property <length> list-pad: 6px;
+    property <int> visible-rows: min(results.length, 8);
+    property <length> list-h: results.length == 0 ? 0px : visible-rows * row-h + 2 * list-pad;
+
+    title: "SearchMate (Slint)";
+    icon: @image-url("../../assets/icon.png");
+    no-frame: true;
+    always-on-top: true;
+    background: transparent;
+    width: 600px;
+    height: results.length == 0 ? bar-h : bar-h + 1px + list-h;
+
+    Rectangle {
+        background: #ffffff06;
+    }
+
+    keys := FocusScope {
+        capture-key-pressed(event) => {
+            if (event.text == Key.Escape) {
+                root.dismiss();
+                return accept;
+            }
+            if (event.text == Key.DownArrow && results.length > 0) {
+                root.selected = Math.min(root.selected + 1, results.length - 1);
+                return accept;
+            }
+            if (event.text == Key.UpArrow && results.length > 0) {
+                root.selected = Math.max(root.selected - 1, 0);
+                return accept;
+            }
+            if (event.text == Key.Return && results.length > 0) {
+                root.activate(root.selected, event.modifiers.control, event.modifiers.shift, event.modifiers.alt);
+                return accept;
+            }
+            if (event.text == "c" && event.modifiers.control && event.modifiers.shift && results.length > 0) {
+                root.copy-path(root.selected);
+                return accept;
+            }
+            reject
+        }
+
+        VerticalLayout {
+            spacing: 0px;
+
+            HorizontalLayout {
+                height: bar-h;
+                padding-left: 18px;
+                padding-right: 16px;
+                spacing: 12px;
+
+                VerticalLayout {
+                    alignment: center;
+                    Image {
+                        source: @image-url("../../assets/icon.png");
+                        width: 17px;
+                        height: 17px;
+                    }
+                }
+
+                Rectangle {
+                    horizontal-stretch: 1;
+                    Text {
+                        x: 0;
+                        text: "Search files";
+                        font-size: 16px;
+                        color: #ffffff73;
+                        visible: input.text == "";
+                        vertical-alignment: center;
+                        height: parent.height;
+                    }
+                    input := TextInput {
+                        font-size: 16px;
+                        color: #ffffffeb;
+                        selection-background-color: #4f8cff77;
+                        vertical-alignment: center;
+                        single-line: true;
+                        edited => {
+                            root.selected = 0;
+                            list.content-y = 0;
+                            root.query-changed(self.text);
+                        }
+                    }
+                }
+
+                if root.status != "": Text {
+                    text: root.status;
+                    font-size: 11px;
+                    color: #ffffff59;
+                    vertical-alignment: center;
+                }
+            }
+
+            if results.length > 0: Rectangle {
+                height: 1px;
+                background: #ffffff14;
+            }
+
+            list := Flickable {
+                height: list-h;
+                content-height: results.length * row-h + 2 * list-pad;
+
+                VerticalLayout {
+                    padding: list-pad;
+                    for item[i] in root.results: ResultRow {
+                        item: item;
+                        selected: i == root.selected;
+                        clicked => {
+                            root.selected = i;
+                            root.activate(i, false, false, false);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    changed selected => {
+        if (selected * row-h < -list.content-y) {
+            list.content-y = -selected * row-h;
+        } else if ((selected + 1) * row-h + 2 * list-pad > -list.content-y + list.height) {
+            list.content-y = -((selected + 1) * row-h + 2 * list-pad - list.height);
+        }
+    }
+}

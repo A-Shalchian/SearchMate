@@ -1,0 +1,489 @@
+use rayon::prelude::*;
+use std::collections::HashSet;
+use std::ffi::c_void;
+use std::fs;
+use std::io;
+use std::os::windows::ffi::OsStrExt;
+use std::os::windows::fs::MetadataExt;
+use std::path::{Component, Path, PathBuf, Prefix};
+use std::ptr::{null, null_mut};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
+use windows::Win32::Foundation::HWND;
+use windows::Win32::System::Com::{CLSCTX_ALL, CoCreateInstance};
+use windows::Win32::UI::Shell::{
+    FILEOPERATION_FLAGS, FOF_ALLOWUNDO, FOF_NO_CONNECTED_ELEMENTS, FOF_NOCONFIRMATION, FOF_NOCONFIRMMKDIR,
+    FOF_WANTNUKEWARNING, FOFX_RECYCLEONDELETE, FileOperation, IFileOperation, IShellItem, SHCreateItemFromParsingName,
+};
+use windows::core::HSTRING;
+use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, INVALID_HANDLE_VALUE};
+use windows_sys::Win32::Storage::FileSystem::{
+    COPY_FILE_FAIL_IF_EXISTS, CopyFileExW, CreateDirectoryExW, CreateFileW, FILE_SHARE_READ, FILE_SHARE_WRITE,
+    GetDiskFreeSpaceExW, MoveFileExW, OPEN_EXISTING,
+};
+use windows_sys::Win32::System::IO::DeviceIoControl;
+use windows_sys::Win32::System::Ioctl::{
+    DEVICE_SEEK_PENALTY_DESCRIPTOR, IOCTL_STORAGE_QUERY_PROPERTY, PropertyStandardQuery, STORAGE_PROPERTY_QUERY,
+    StorageDeviceSeekPenaltyProperty,
+};
+
+const NOT_SAME_DEVICE: i32 = 17;
+const COPY_THREADS: usize = 8;
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Mode {
+    Copy,
+    Move,
+}
+
+#[derive(Default)]
+pub struct Progress {
+    pub total_bytes: AtomicU64,
+    pub done_bytes: AtomicU64,
+    pub total_files: AtomicU64,
+    pub done_files: AtomicU64,
+    pub cancel: AtomicBool,
+}
+
+impl Progress {
+    fn cancelled(&self) -> bool {
+        self.cancel.load(Relaxed)
+    }
+}
+
+#[derive(Default, Debug)]
+pub struct Report {
+    /// Top-level items that arrived, as (from, to).
+    pub finished: Vec<(PathBuf, PathBuf)>,
+    pub failed: Vec<(PathBuf, String)>,
+    pub cancelled: bool,
+    /// Windows showed its own dialogs for part of the work, so `finished` is not the full story.
+    pub used_windows: bool,
+}
+
+type Pair = (PathBuf, PathBuf);
+
+pub(crate) fn wide_path(path: &Path) -> Vec<u16> {
+    let mut out: Vec<u16> = path.as_os_str().encode_wide().collect();
+    if out.len() >= 240 {
+        let prefix = match path.components().next() {
+            Some(Component::Prefix(p)) => p.kind(),
+            _ => Prefix::Disk(0),
+        };
+        match prefix {
+            Prefix::Disk(_) => out.splice(0..0, "\\\\?\\".encode_utf16()).for_each(drop),
+            Prefix::UNC(..) => out.splice(0..2, "\\\\?\\UNC\\".encode_utf16()).for_each(drop),
+            _ => {}
+        }
+    }
+    out.push(0);
+    out
+}
+
+pub(crate) fn exists(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_ok()
+}
+
+fn free_copy_name(target: &Path, is_dir: bool) -> PathBuf {
+    let name = target.file_name().unwrap_or_default().to_string_lossy().into_owned();
+    let (stem, ext) = match name.rfind('.') {
+        Some(dot) if dot > 0 && !is_dir => name.split_at(dot),
+        _ => (name.as_str(), ""),
+    };
+    (1..)
+        .map(|n| match n {
+            1 => format!("{stem} - Copy{ext}"),
+            _ => format!("{stem} - Copy ({n}){ext}"),
+        })
+        .map(|name| target.with_file_name(name))
+        .find(|p| !exists(p))
+        .expect("the counter never runs out")
+}
+
+pub fn plan(sources: &[PathBuf], dest: &Path, mode: Mode) -> Vec<Pair> {
+    sources
+        .iter()
+        .filter_map(|source| {
+            let target = dest.join(source.file_name()?);
+            if source.parent() != Some(dest) {
+                return Some((source.clone(), target));
+            }
+            (mode == Mode::Copy).then(|| (source.clone(), free_copy_name(&target, source.is_dir())))
+        })
+        .collect()
+}
+
+pub fn paste(sources: &[PathBuf], dest: &Path, mode: Mode, owner: isize, progress: &Progress) -> Report {
+    transfer(plan(sources, dest, mode), mode, owner, progress)
+}
+
+/// Copies or moves each pair with our own parallel copier. Name clashes, links, locked files and
+/// folders that need admin rights go to Windows, which asks the user. Nothing here overwrites.
+pub fn transfer(pairs: Vec<Pair>, mode: Mode, owner: isize, progress: &Progress) -> Report {
+    let mut report = Report::default();
+    let (mut ours, mut theirs) = (Vec::new(), Vec::new());
+    let mut taken = HashSet::new();
+    for (from, to) in pairs {
+        if inside_itself(&from, &to) {
+            report.failed.push((from, "A folder can't go inside itself".into()));
+        } else if exists(&to) && !same_file_new_case(&from, &to) || !taken.insert(to.to_string_lossy().to_lowercase()) {
+            theirs.push((from, to));
+        } else {
+            ours.push((from, to));
+        }
+    }
+
+    if mode == Mode::Move {
+        ours.retain(|(from, to)| match rename(from, to) {
+            Ok(()) => {
+                report.finished.push((from.clone(), to.clone()));
+                false
+            }
+            Err(e) if e.raw_os_error() == Some(NOT_SAME_DEVICE) => true,
+            Err(_) => {
+                theirs.push((from.clone(), to.clone()));
+                false
+            }
+        });
+    }
+    if !ours.is_empty() {
+        copy_trees(ours, mode, progress, &mut report, &mut theirs);
+    }
+    if !theirs.is_empty() && !progress.cancelled() {
+        report.used_windows = true;
+        match ask_windows(&theirs, mode, owner) {
+            Ok(aborted) => report.cancelled |= aborted,
+            Err(e) => report.failed.push((theirs[0].0.clone(), e.message())),
+        }
+    }
+    report.cancelled |= progress.cancelled();
+    report
+}
+
+pub fn rename(from: &Path, to: &Path) -> io::Result<()> {
+    match unsafe { MoveFileExW(wide_path(from).as_ptr(), wide_path(to).as_ptr(), 0) } {
+        0 => Err(io::Error::last_os_error()),
+        _ => Ok(()),
+    }
+}
+
+fn same_file_new_case(from: &Path, to: &Path) -> bool {
+    from != to && from.to_string_lossy().to_lowercase() == to.to_string_lossy().to_lowercase()
+}
+
+fn inside_itself(from: &Path, to: &Path) -> bool {
+    let is_dir = fs::symlink_metadata(from).is_ok_and(|m| m.is_dir());
+    is_dir
+        && match (from.canonicalize(), to.parent().map(Path::canonicalize)) {
+            (Ok(from), Some(Ok(parent))) => parent.starts_with(from),
+            _ => false,
+        }
+}
+
+struct File {
+    from: PathBuf,
+    to: PathBuf,
+    size: u64,
+    modified: u64,
+    root: usize,
+}
+
+struct Tree {
+    dirs: Vec<Pair>,
+    files: Vec<File>,
+    unreadable: Vec<(PathBuf, String)>,
+}
+
+/// None when the tree has a link in it: following one could copy the wrong files or never end.
+fn scan(from: &Path, to: &Path, root: usize) -> Option<Tree> {
+    let mut tree = Tree { dirs: Vec::new(), files: Vec::new(), unreadable: Vec::new() };
+    let mut queue = vec![(from.to_path_buf(), to.to_path_buf(), fs::symlink_metadata(from))];
+    while let Some((from, to, meta)) = queue.pop() {
+        let meta = match meta {
+            Ok(meta) => meta,
+            Err(e) => {
+                tree.unreadable.push((from, e.to_string()));
+                continue;
+            }
+        };
+        if meta.file_type().is_symlink() {
+            return None;
+        }
+        if !meta.is_dir() {
+            tree.files.push(File { from, to, size: meta.file_size(), modified: meta.last_write_time(), root });
+            continue;
+        }
+        match fs::read_dir(&from) {
+            Ok(entries) => {
+                for entry in entries.flatten() {
+                    queue.push((entry.path(), to.join(entry.file_name()), entry.metadata()));
+                }
+                tree.dirs.push((from, to));
+            }
+            Err(e) => tree.unreadable.push((from, e.to_string())),
+        }
+    }
+    Some(tree)
+}
+
+fn copy_trees(pairs: Vec<Pair>, mode: Mode, progress: &Progress, report: &mut Report, theirs: &mut Vec<Pair>) {
+    let threads = if pairs.iter().any(|(from, to)| has_seek_penalty(from) || has_seek_penalty(to)) { 1 } else { COPY_THREADS };
+    let (mut dirs, mut files, mut roots) = (Vec::new(), Vec::new(), Vec::new());
+    let mut failed_roots = HashSet::new();
+    for (from, to) in pairs {
+        let Some(tree) = scan(&from, &to, roots.len()) else {
+            theirs.push((from, to));
+            continue;
+        };
+        if !tree.unreadable.is_empty() {
+            failed_roots.insert(roots.len());
+        }
+        report.failed.extend(tree.unreadable);
+        dirs.push(tree.dirs);
+        files.extend(tree.files);
+        roots.push((from, to));
+    }
+
+    let needed: u64 = files.iter().map(|f| f.size).sum();
+    progress.total_bytes.store(needed, Relaxed);
+    progress.total_files.store(files.len() as u64, Relaxed);
+    if let Some((from, to)) = roots.first() {
+        if free_space(to.parent().unwrap_or(to)).is_some_and(|free| free < needed) {
+            let short = format!("Not enough space. This needs {}", crate::shell::format_size(needed));
+            report.failed.push((from.clone(), short));
+            return;
+        }
+    }
+
+    let mut handed_over = HashSet::new();
+    for (root, dirs) in dirs.iter().enumerate() {
+        for (i, (from, to)) in dirs.iter().enumerate() {
+            let made = unsafe { CreateDirectoryExW(wide_path(from).as_ptr(), wide_path(to).as_ptr(), null()) };
+            if made == 0 {
+                let e = io::Error::last_os_error();
+                if i == 0 && e.kind() == io::ErrorKind::PermissionDenied {
+                    handed_over.insert(root);
+                    theirs.push(roots[root].clone());
+                    break;
+                }
+                failed_roots.insert(root);
+                report.failed.push((from.clone(), e.to_string()));
+            }
+        }
+    }
+
+    let failures = Mutex::new(Vec::new());
+    let copy_one = |i: usize| {
+        let f = &files[i];
+        if handed_over.contains(&f.root) || progress.cancelled() {
+            return;
+        }
+        if let Err(e) = copy_file(f, mode, progress) {
+            failures.lock().unwrap().push((i, e));
+        }
+        progress.done_files.fetch_add(1, Relaxed);
+    };
+    match rayon::ThreadPoolBuilder::new().num_threads(threads).build() {
+        Ok(pool) => pool.install(|| (0..files.len()).into_par_iter().with_max_len(1).for_each(copy_one)),
+        Err(_) => (0..files.len()).for_each(copy_one),
+    }
+
+    let cancelled = progress.cancelled();
+    for (i, e) in failures.into_inner().unwrap() {
+        let f = &files[i];
+        let is_root = f.from == roots[f.root].0;
+        failed_roots.insert(f.root);
+        if cancelled {
+            continue;
+        }
+        if is_root && e.kind() == io::ErrorKind::PermissionDenied && !exists(&f.to) {
+            theirs.push(roots[f.root].clone());
+        } else {
+            report.failed.push((f.from.clone(), e.to_string()));
+        }
+    }
+    if mode == Mode::Move && !cancelled {
+        // remove_dir refuses a folder that still has anything in it, so files that were not copied stay put.
+        for (root, dirs) in dirs.iter().enumerate().filter(|(root, _)| !handed_over.contains(root)) {
+            for (from, _) in dirs.iter().rev() {
+                if fs::remove_dir(from).is_err() {
+                    failed_roots.insert(root);
+                }
+            }
+        }
+    }
+    let arrived = |(i, pair): (usize, Pair)| {
+        let ok = !cancelled && !failed_roots.contains(&i) && !handed_over.contains(&i);
+        ok.then_some(pair)
+    };
+    report.finished.extend(roots.into_iter().enumerate().filter_map(arrived));
+}
+
+struct CopyState<'a> {
+    progress: &'a Progress,
+    counted: u64,
+}
+
+unsafe extern "system" fn on_progress(
+    _total: i64, copied: i64, _: i64, _: i64, _: u32, _: u32, _: HANDLE, _: HANDLE, state: *const c_void,
+) -> u32 {
+    const CONTINUE: u32 = 0;
+    const CANCEL: u32 = 1;
+    let state = unsafe { &mut *(state as *mut CopyState) };
+    let copied = copied as u64;
+    state.progress.done_bytes.fetch_add(copied.saturating_sub(state.counted), Relaxed);
+    state.counted = state.counted.max(copied);
+    if state.progress.cancelled() { CANCEL } else { CONTINUE }
+}
+
+fn copy_file(f: &File, mode: Mode, progress: &Progress) -> io::Result<()> {
+    let mut state = CopyState { progress, counted: 0 };
+    let ok = unsafe {
+        CopyFileExW(
+            wide_path(&f.from).as_ptr(),
+            wide_path(&f.to).as_ptr(),
+            Some(on_progress),
+            &mut state as *mut _ as _,
+            null_mut(),
+            COPY_FILE_FAIL_IF_EXISTS,
+        )
+    };
+    if ok == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    if mode == Mode::Move {
+        let now = fs::symlink_metadata(&f.from)?;
+        if now.file_size() != f.size || now.last_write_time() != f.modified || fs::metadata(&f.to)?.file_size() != f.size {
+            return Err(io::Error::other("The file changed while it was being moved, so the original was kept"));
+        }
+        fs::remove_file(&f.from)?;
+    }
+    Ok(())
+}
+
+pub(crate) fn free_space(dir: &Path) -> Option<u64> {
+    let mut free = 0;
+    let ok = unsafe { GetDiskFreeSpaceExW(wide_path(dir).as_ptr(), &mut free, null_mut(), null_mut()) };
+    (ok != 0).then_some(free)
+}
+
+/// Spinning disks get slower when several files are copied at once, SSDs get faster.
+fn has_seek_penalty(path: &Path) -> bool {
+    let Some(Component::Prefix(prefix)) = path.components().next() else { return false };
+    let Prefix::Disk(letter) = prefix.kind() else { return false };
+    let volume = crate::shell::wide(&format!("\\\\.\\{}:", letter as char));
+    unsafe {
+        let disk = CreateFileW(volume.as_ptr(), 0, FILE_SHARE_READ | FILE_SHARE_WRITE, null(), OPEN_EXISTING, 0, null_mut());
+        if disk == INVALID_HANDLE_VALUE {
+            return false;
+        }
+        let mut query: STORAGE_PROPERTY_QUERY = std::mem::zeroed();
+        query.PropertyId = StorageDeviceSeekPenaltyProperty;
+        query.QueryType = PropertyStandardQuery;
+        let mut answer: DEVICE_SEEK_PENALTY_DESCRIPTOR = std::mem::zeroed();
+        let mut len = 0;
+        let ok = DeviceIoControl(
+            disk,
+            IOCTL_STORAGE_QUERY_PROPERTY,
+            &query as *const _ as _,
+            size_of_val(&query) as u32,
+            &mut answer as *mut _ as _,
+            size_of_val(&answer) as u32,
+            &mut len,
+            null_mut(),
+        );
+        CloseHandle(disk);
+        ok != 0 && answer.IncursSeekPenalty != 0
+    }
+}
+
+fn operation(owner: isize, flags: FILEOPERATION_FLAGS) -> windows::core::Result<IFileOperation> {
+    crate::shell::init_thread();
+    unsafe {
+        let op: IFileOperation = CoCreateInstance(&FileOperation, None, CLSCTX_ALL)?;
+        op.SetOperationFlags(flags)?;
+        if owner != 0 {
+            op.SetOwnerWindow(HWND(owner as _))?;
+        }
+        Ok(op)
+    }
+}
+
+fn shell_item(path: &Path) -> windows::core::Result<IShellItem> {
+    unsafe { SHCreateItemFromParsingName(&HSTRING::from(path), None) }
+}
+
+fn ask_windows(pairs: &[Pair], mode: Mode, owner: isize) -> windows::core::Result<bool> {
+    let op = operation(owner, FOF_ALLOWUNDO | FOF_NOCONFIRMMKDIR | FOF_NO_CONNECTED_ELEMENTS)?;
+    unsafe {
+        for (from, to) in pairs {
+            let (Some(folder), Some(name)) = (to.parent(), to.file_name()) else { continue };
+            let (item, folder, name) = (shell_item(from)?, shell_item(folder)?, HSTRING::from(name));
+            match mode {
+                Mode::Copy => op.CopyItem(&item, &folder, &name, None)?,
+                Mode::Move => op.MoveItem(&item, &folder, &name, None)?,
+            }
+        }
+        run(&op)
+    }
+}
+
+unsafe fn run(op: &IFileOperation) -> windows::core::Result<bool> {
+    const CANCELLED: [u32; 2] = [0x8007_04C7, 0x8027_0000];
+    unsafe {
+        match op.PerformOperations() {
+            Err(e) if CANCELLED.contains(&(e.code().0 as u32)) => Ok(true),
+            Err(e) => Err(e),
+            Ok(()) => Ok(op.GetAnyOperationsAborted()?.as_bool()),
+        }
+    }
+}
+
+/// Sends items to the Recycle Bin. On drives without one, Windows asks before deleting for good.
+pub fn recycle(paths: &[PathBuf], owner: isize) -> Report {
+    let mut report = Report::default();
+    let flags =
+        FOF_ALLOWUNDO | FOFX_RECYCLEONDELETE | FOF_WANTNUKEWARNING | FOF_NOCONFIRMATION | FOF_NO_CONNECTED_ELEMENTS;
+    let result = operation(owner, flags).and_then(|op| unsafe {
+        for path in paths {
+            op.DeleteItem(&shell_item(path)?, None)?;
+        }
+        run(&op)
+    });
+    match result {
+        Ok(aborted) => report.cancelled = aborted,
+        Err(e) => report.failed.push((paths[0].clone(), e.message())),
+    }
+    report.finished = paths.iter().filter(|p| !exists(p)).map(|p| (p.clone(), PathBuf::new())).collect();
+    report
+}
+
+pub fn check_name(name: &str) -> Result<(), &'static str> {
+    const RESERVED: [&str; 4] = ["con", "prn", "aux", "nul"];
+    let stem = name.split('.').next().unwrap_or_default().trim().to_lowercase();
+    let numbered = ["com", "lpt"].iter().any(|p| {
+        stem.strip_prefix(p).is_some_and(|n| n.len() == 1 && n.as_bytes()[0].is_ascii_digit())
+    });
+    if name.trim().is_empty() {
+        Err("Type a name first")
+    } else if name.chars().any(|c| c < ' ' || "\\/:*?\"<>|".contains(c)) {
+        Err("Names can't contain \\ / : * ? \" < > |")
+    } else if name.ends_with(['.', ' ']) {
+        Err("Names can't end with a dot or a space")
+    } else if RESERVED.contains(&stem.as_str()) || numbered {
+        Err("Windows reserves that name")
+    } else {
+        Ok(())
+    }
+}
+
+pub fn new_folder(dir: &Path) -> io::Result<PathBuf> {
+    for n in 1.. {
+        let path = dir.join(if n == 1 { "New folder".to_owned() } else { format!("New folder ({n})") });
+        match fs::create_dir(&path) {
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+            result => return result.map(|_| path),
+        }
+    }
+    unreachable!()
+}

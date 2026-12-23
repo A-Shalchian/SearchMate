@@ -1,0 +1,42 @@
+pub mod actions;
+pub mod archive;
+pub mod bulk;
+pub mod clipboard;
+pub mod dragdrop;
+pub mod drive;
+pub mod fileops;
+pub mod glass;
+pub mod hotkey;
+pub mod icon;
+pub mod idle;
+pub mod index;
+pub mod metrics;
+pub mod search;
+pub mod shell;
+pub mod sizes;
+pub mod tray;
+pub mod watch;
+pub mod winmenu;
+
+pub use index::{Entry, Index, IndexHandle};
+pub use search::{search, Hit};
+
+pub fn file_badge(name: &str, is_dir: bool) -> (&'static str, [u8; 3]) {
+    if is_dir {
+        return ("DIR", [96, 165, 250]);
+    }
+    let ext = name.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default();
+    match ext.as_str() {
+        "png" | "jpg" | "jpeg" | "gif" | "webp" | "svg" | "bmp" | "ico" | "heic" => ("IMG", [244, 114, 182]),
+        "mp4" | "mov" | "mkv" | "avi" | "webm" => ("VID", [251, 146, 60]),
+        "mp3" | "wav" | "flac" | "ogg" | "m4a" => ("AUD", [250, 204, 21]),
+        "pdf" => ("PDF", [248, 113, 113]),
+        "doc" | "docx" | "txt" | "md" | "rtf" | "odt" => ("DOC", [147, 197, 253]),
+        "xls" | "xlsx" | "csv" => ("XLS", [74, 222, 128]),
+        "ppt" | "pptx" => ("PPT", [251, 146, 60]),
+        "zip" | "rar" | "7z" | "tar" | "gz" => ("ZIP", [168, 162, 158]),
+        "rs" | "js" | "ts" | "tsx" | "jsx" | "py" | "go" | "c" | "cpp" | "h" | "cs" | "java" | "json" | "toml"
+        | "yaml" | "yml" | "html" | "css" => ("</>", [167, 139, 250]),
+        _ => ("FILE", [161, 161, 170]),
+    }
+}
