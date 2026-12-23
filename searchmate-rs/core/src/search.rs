@@ -1,0 +1,106 @@
+use crate::index::Index;
+use rayon::prelude::*;
+
+#[derive(Clone, Debug)]
+pub struct Hit {
+    pub name: String,
+    pub path: String,
+    pub is_dir: bool,
+    pub score: u32,
+}
+
+pub fn search(index: &Index, query: &str, max: usize) -> Vec<Hit> {
+    let terms: Vec<String> = query.to_lowercase().split_whitespace().map(str::to_owned).collect();
+    if terms.is_empty() {
+        return Vec::new();
+    }
+
+    let mut scored: Vec<(u32, usize)> = index
+        .entries
+        .par_iter()
+        .enumerate()
+        .filter_map(|(i, e)| {
+            let s = score(index.lower(e), &terms);
+            (s > 0).then_some((s, i))
+        })
+        .collect();
+
+    let by_score = |a: &(u32, usize), b: &(u32, usize)| b.0.cmp(&a.0).then(a.1.cmp(&b.1));
+    if scored.len() > max {
+        scored.select_nth_unstable_by(max, by_score);
+        scored.truncate(max);
+    }
+    scored.sort_unstable_by(by_score);
+
+    scored
+        .into_iter()
+        .map(|(score, i)| {
+            let e = &index.entries[i];
+            Hit { name: index.name(e).to_owned(), path: index.path(e), is_dir: e.is_dir, score }
+        })
+        .collect()
+}
+
+/// How well a lowercase name fits all of the lowercase words. 0 means it does not.
+pub fn score(name: &str, terms: &[String]) -> u32 {
+    let mut total = 0u32;
+    for term in terms {
+        let tl = term.len() as u32;
+        total += if name == term {
+            1000
+        } else if name.starts_with(term.as_str()) {
+            500 + tl * 10
+        } else if after_separator(name, term) {
+            300 + tl * 5
+        } else if name.contains(term.as_str()) {
+            100 + tl * 2
+        } else if fuzzy(name, term) {
+            50
+        } else {
+            return 0;
+        };
+    }
+    total + 50u32.saturating_sub(name.chars().count() as u32)
+}
+
+fn after_separator(name: &str, term: &str) -> bool {
+    let bytes = name.as_bytes();
+    name.match_indices(term)
+        .any(|(i, _)| i > 0 && matches!(bytes[i - 1], b' ' | b'_' | b'-' | b'.'))
+}
+
+fn fuzzy(name: &str, term: &str) -> bool {
+    let mut it = term.chars().peekable();
+    for c in name.chars() {
+        match it.peek() {
+            Some(&t) if t == c => {
+                it.next();
+            }
+            None => return true,
+            _ => {}
+        }
+    }
+    it.peek().is_none()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ranking_order() {
+        let t = |q: &str| vec![q.to_string()];
+        assert!(score("readme", &t("readme")) > score("readme.md", &t("readme")));
+        assert!(score("readme.md", &t("read")) > score("my-readme.md", &t("read")));
+        assert!(score("my-readme.md", &t("read")) > score("myreadme.md", &t("read")));
+        assert!(score("myreadme.md", &t("read")) > score("r_e_a_d.txt", &t("read")));
+        assert_eq!(score("hello.txt", &t("xyz")), 0);
+    }
+
+    #[test]
+    fn multi_term_requires_all() {
+        let t = vec!["foo".to_string(), "bar".to_string()];
+        assert!(score("foo_bar.rs", &t) > 0);
+        assert_eq!(score("foo.rs", &t), 0);
+    }
+}

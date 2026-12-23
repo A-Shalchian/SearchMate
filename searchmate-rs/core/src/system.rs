@@ -1,0 +1,137 @@
+use std::io;
+use std::path::{Path, PathBuf};
+use windows_registry::{CURRENT_USER, Key};
+use windows_sys::Win32::UI::Shell::{SHCNE_ASSOCCHANGED, SHCNF_IDLIST, SHChangeNotify};
+
+const RUN: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+const NAME: &str = "SearchMate";
+const CLASSES: &str = "Software\\Classes";
+/// The command Windows runs for Win+E.
+const WIN_E: &str = "CLSID\\{52205fd8-5dfb-447d-801a-d0b52f2e83e1}";
+const VERB: &str = "SearchMate";
+const BEFORE: &str = "BeforeSearchMate";
+
+fn text(e: windows_registry::Result<()>) -> io::Result<()> {
+    e.map_err(|e| io::Error::other(e.message()))
+}
+
+pub fn starts_with_windows() -> bool {
+    CURRENT_USER.open(RUN).and_then(|k| k.get_string(NAME)).is_ok()
+}
+
+pub fn start_with_windows(exe: &Path, on: bool) -> io::Result<()> {
+    text((|| {
+        let key = CURRENT_USER.create(RUN)?;
+        if on {
+            key.set_string(NAME, format!("\"{}\" --hidden", exe.display()))
+        } else if key.get_string(NAME).is_ok() {
+            key.remove_value(NAME)
+        } else {
+            Ok(())
+        }
+    })())
+}
+
+pub fn is_main_explorer() -> bool {
+    CURRENT_USER.open(CLASSES).is_ok_and(|c| is_main(&c))
+}
+
+/// Win+E and folders opened from other apps go to `exe`. Turning it off puts back what was there.
+pub fn set_main_explorer(exe: &Path, on: bool) -> io::Result<()> {
+    text((|| {
+        let classes = CURRENT_USER.create(CLASSES)?;
+        if on { turn_on(&classes, exe) } else { turn_off(&classes) }
+    })())?;
+    unsafe { SHChangeNotify(SHCNE_ASSOCCHANGED as i32, SHCNF_IDLIST, std::ptr::null(), std::ptr::null()) };
+    Ok(())
+}
+
+fn is_main(classes: &Key) -> bool {
+    let verb = |class: &str| classes.open(format!("{class}\\shell")).and_then(|k| k.get_string(""));
+    classes.open(format!("{WIN_E}\\shell\\opennewwindow\\command")).and_then(|k| k.get_string("")).is_ok()
+        && verb("Directory").is_ok_and(|v| v == VERB)
+}
+
+fn turn_on(classes: &Key, exe: &Path) -> windows_registry::Result<()> {
+    let exe = exe.display();
+    let win_e = classes.create(format!("{WIN_E}\\shell\\opennewwindow\\command"))?;
+    win_e.set_string("", format!("\"{exe}\""))?;
+    win_e.set_string("DelegateExecute", "")?;
+    for class in ["Directory", "Drive"] {
+        let shell = classes.create(format!("{class}\\shell"))?;
+        let before = shell.get_string("").unwrap_or_default();
+        if before != VERB {
+            shell.set_string(BEFORE, before)?;
+        }
+        let verb = shell.create(VERB)?;
+        verb.set_string("", "Open in SearchMate Explorer")?;
+        verb.set_string("Icon", format!("{exe}"))?;
+        verb.create("command")?.set_string("", format!("\"{exe}\" \"%1\""))?;
+        shell.set_string("", VERB)?;
+    }
+    Ok(())
+}
+
+fn turn_off(classes: &Key) -> windows_registry::Result<()> {
+    if classes.open(WIN_E).is_ok() {
+        classes.remove_tree(WIN_E)?;
+    }
+    for class in ["Directory", "Drive"] {
+        let Ok(shell) = classes.create(format!("{class}\\shell")) else { continue };
+        if shell.get_string("").is_ok_and(|v| v == VERB) {
+            match shell.get_string(BEFORE) {
+                Ok(before) if !before.is_empty() => shell.set_string("", before)?,
+                _ => shell.remove_value("")?,
+            }
+        }
+        if shell.get_string(BEFORE).is_ok() {
+            shell.remove_value(BEFORE)?;
+        }
+        if shell.open(VERB).is_ok() {
+            shell.remove_tree(VERB)?;
+        }
+    }
+    Ok(())
+}
+
+/// The file explorer that is installed next to this program.
+pub fn explorer_exe() -> Option<PathBuf> {
+    let dir = std::env::current_exe().ok()?.parent()?.to_path_buf();
+    ["SearchMateExplorer.exe", "searchmate-explorer.exe"].iter().map(|n| dir.join(n)).find(|p| p.is_file())
+}
+
+/// Windows passes a drive as "C:\", and the backslash turns the closing quote into part of the text.
+pub fn path_from_arg(arg: &str) -> PathBuf {
+    let arg = arg.trim_matches('"');
+    if arg.len() == 2 && arg.ends_with(':') { format!("{arg}\\").into() } else { arg.into() }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn main_explorer_can_be_turned_on_and_off() {
+        let root = format!("Software\\SearchMateTest{}", std::process::id());
+        let classes = CURRENT_USER.create(&root).unwrap();
+        classes.create("Directory\\shell").unwrap().set_string("", "other").unwrap();
+        let exe = Path::new("C:\\a b\\x.exe");
+        turn_on(&classes, exe).unwrap();
+        turn_on(&classes, exe).unwrap();
+        assert!(is_main(&classes));
+        assert_eq!(classes.open("Drive\\shell\\SearchMate\\command").unwrap().get_string("").unwrap(), "\"C:\\a b\\x.exe\" \"%1\"");
+        turn_off(&classes).unwrap();
+        turn_off(&classes).unwrap();
+        assert!(!is_main(&classes));
+        assert_eq!(classes.open("Directory\\shell").unwrap().get_string("").unwrap(), "other");
+        assert!(classes.open("Drive\\shell").unwrap().get_string("").is_err());
+        assert!(classes.open(WIN_E).is_err());
+        CURRENT_USER.remove_tree(&root).unwrap();
+    }
+
+    #[test]
+    fn drive_arguments() {
+        assert_eq!(path_from_arg("C:\""), Path::new("C:\\"));
+        assert_eq!(path_from_arg("C:\\a b"), Path::new("C:\\a b"));
+    }
+}
