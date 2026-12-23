@@ -31,6 +31,7 @@ pub mod tags;
 pub mod tray;
 pub mod update;
 pub mod watch;
+pub mod win_e;
 pub mod winmenu;
 
 pub const NAME: &str = "SearchMate";

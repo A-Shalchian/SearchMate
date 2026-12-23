@@ -6,7 +6,7 @@ use windows_sys::Win32::UI::Shell::{SHCNE_ASSOCCHANGED, SHCNF_IDLIST, SHChangeNo
 const RUN: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 const NAME: &str = "SearchMate";
 const CLASSES: &str = "Software\\Classes";
-/// The command Windows runs for Win+E.
+/// The command Windows runs for Win+E. New Windows 11 versions skip it, see `win_e`.
 const WIN_E: &str = "CLSID\\{52205fd8-5dfb-447d-801a-d0b52f2e83e1}";
 const VERB: &str = "SearchMate";
 const BEFORE: &str = "BeforeSearchMate";
@@ -43,6 +43,18 @@ pub fn set_main_explorer(exe: &Path, on: bool) -> io::Result<()> {
         if on { turn_on(&classes, exe) } else { turn_off(&classes) }
     })())?;
     unsafe { SHChangeNotify(SHCNE_ASSOCCHANGED as i32, SHCNF_IDLIST, std::ptr::null(), std::ptr::null()) };
+    crate::win_e::setting_changed();
+    Ok(())
+}
+
+/// Win+E needs the search app running on new Windows versions, so turning this on also starts it with Windows.
+pub fn use_as_main_explorer(on: bool) -> io::Result<()> {
+    let exe = explorer_exe().ok_or_else(|| io::Error::other("SearchMateExplorer.exe is missing"))?;
+    set_main_explorer(&exe, on)?;
+    if on && let Some(search) = beside(&["SearchMate.exe", "searchmate-slint.exe"]) {
+        start_with_windows(&search, true)?;
+        std::process::Command::new(search).arg("--hidden").spawn()?;
+    }
     Ok(())
 }
 
@@ -96,8 +108,12 @@ fn turn_off(classes: &Key) -> windows_registry::Result<()> {
 
 /// The file explorer that is installed next to this program.
 pub fn explorer_exe() -> Option<PathBuf> {
+    beside(&["SearchMateExplorer.exe", "searchmate-explorer.exe"])
+}
+
+fn beside(names: &[&str]) -> Option<PathBuf> {
     let dir = std::env::current_exe().ok()?.parent()?.to_path_buf();
-    ["SearchMateExplorer.exe", "searchmate-explorer.exe"].iter().map(|n| dir.join(n)).find(|p| p.is_file())
+    names.iter().map(|n| dir.join(n)).find(|p| p.is_file())
 }
 
 /// Windows passes a drive as "C:\", and the backslash turns the closing quote into part of the text.

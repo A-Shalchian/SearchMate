@@ -142,10 +142,10 @@ impl App {
     pub fn toggle_main_explorer(&self) {
         let on = !system::is_main_explorer();
         std::thread::spawn(move || {
-            let done = std::env::current_exe().and_then(|exe| system::set_main_explorer(&exe, on));
+            let done = system::use_as_main_explorer(on);
             on_ui_thread(move |app| {
                 app.note(match done {
-                    Ok(()) if on => "Win+E and folders from other apps now open here".to_owned(),
+                    Ok(()) if on => "Win+E and folders from other apps now open here. SearchMate starts with Windows to make this work.".to_owned(),
                     Ok(()) => "Win+E opens Windows Explorer again".to_owned(),
                     Err(e) => format!("Windows refused the change. {e}"),
                 })

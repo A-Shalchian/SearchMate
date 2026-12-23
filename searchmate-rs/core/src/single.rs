@@ -9,15 +9,17 @@ pub fn claim(name: &str) -> bool {
     !event.is_null() && unsafe { GetLastError() } != ERROR_ALREADY_EXISTS
 }
 
-/// Runs `woken` whenever the program is started again. Returns false in the second copy, which should quit.
-pub fn first_copy(name: &str, woken: impl Fn() + Send + 'static) -> bool {
+/// Runs `woken` when the program is started again and that copy asks to `wake` this one. Returns false in the second copy, which should quit.
+pub fn first_copy(name: &str, wake: bool, woken: impl Fn() + Send + 'static) -> bool {
     let event = unsafe { CreateEventW(null(), 0, 0, wide(&format!("Local\\{name}")).as_ptr()) };
     let exists = unsafe { GetLastError() } == ERROR_ALREADY_EXISTS;
     if event.is_null() {
         return true;
     }
     if exists {
-        unsafe { SetEvent(event) };
+        if wake {
+            unsafe { SetEvent(event) };
+        }
         return false;
     }
     let event = event as usize;

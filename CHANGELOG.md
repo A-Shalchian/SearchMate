@@ -15,7 +15,7 @@ This is a test version. The settings window, themes and file preview of version 
 ### File explorer
 
 - Tabs, two panes, six view sizes, and undo.
-- You can make it the main one. Win+E and folders from other apps then open in it. You can switch back at any time.
+- You can make it the main one. Win+E and folders from other apps then open in it. You can switch back at any time. SearchMate then starts with Windows, because new Windows 11 versions need it running for Win+E.
 
 ![The file explorer](assets/changelog/home.png)
 

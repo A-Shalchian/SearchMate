@@ -2,7 +2,7 @@
 
 use searchmate_core::tray::{self, Tray, TrayCommand};
 use searchmate_core::update::{self, Update};
-use searchmate_core::{actions::Action, config, file_badge, glass, hotkey, idle, metrics, search, single, system, Hit, IndexHandle};
+use searchmate_core::{actions::Action, config, file_badge, glass, hotkey, idle, metrics, search, single, system, win_e, Hit, IndexHandle};
 use slint::winit_030::{winit::event::WindowEvent, EventResult, WinitWindowAccessor};
 use slint::{Color, ComponentHandle, ModelRc, SharedString, VecModel};
 use std::cell::{Cell, RefCell};
@@ -75,9 +75,7 @@ fn toggle_startup() {
 }
 
 fn toggle_main_explorer() {
-    if let Some(exe) = system::explorer_exe() {
-        let _ = system::set_main_explorer(&exe, !system::is_main_explorer());
-    }
+    let _ = system::use_as_main_explorer(!system::is_main_explorer());
     show_tray_state();
 }
 
@@ -144,7 +142,7 @@ fn main() -> Result<(), slint::PlatformError> {
     let hidden = std::env::args().any(|a| a == "--hidden");
     let woken: std::sync::Arc<std::sync::Mutex<Option<slint::Weak<SearchWindow>>>> = Default::default();
     let to_show = woken.clone();
-    let first = single::first_copy("SearchMate.Search", move || {
+    let first = single::first_copy("SearchMate.Search", !hidden, move || {
         if let Some(weak) = &*to_show.lock().unwrap() {
             let _ = weak.upgrade_in_event_loop(|ui| show(&ui));
         }
@@ -275,6 +273,7 @@ fn main() -> Result<(), slint::PlatformError> {
     .map_err(|e| eprintln!("tray icon not created: {e}"))
     .ok();
     TRAY.set(tray);
+    win_e::listen(|| drop(slint::invoke_from_event_loop(show_tray_state)));
     show_tray_state();
     check_for_updates();
     let updates = slint::Timer::default();
