@@ -6,6 +6,7 @@ use searchmate_core::index::Filter;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::time::Instant;
+use slint::Model;
 use slint::platform::{PointerEventButton, WindowEvent as Input};
 
 fn press(app: &App, held: &[Key], key: impl Into<SharedString>) {
@@ -367,6 +368,28 @@ fn browse_tabs_search_and_sleep() {
         until("folder search again", || names(&a).is_empty()).await;
         press(&a, &[], Key::Escape);
 
+
+        press(&a, &[Key::Control], "k");
+        assert!(a.ui.get_palette_open() && a.ui.get_palette_items().row_count() > 20);
+        for c in ["a", "l", "p", "h", "a"] {
+            press(&a, &[], c);
+        }
+        let first = a.ui.get_palette_items().row_data(0).unwrap();
+        assert!(first.folder && first.title == "alpha", "recent folders are found: {first:?}");
+        press(&a, &[], Key::Return);
+        assert!(!a.ui.get_palette_open());
+        until("palette opens a folder", || a.pane().path() == r.join("alpha") && names(&a) == ["deep"]).await;
+        press(&a, &[Key::Control], "k");
+        for c in ["t", "w", "o", " ", "p"] {
+            press(&a, &[], c);
+        }
+        press(&a, &[], Key::Return);
+        assert!(a.ui.get_split(), "palette runs a command");
+        press(&a, &[Key::Control], "k");
+        press(&a, &[], Key::Escape);
+        assert!(!a.ui.get_palette_open());
+        press(&a, &[Key::Control], "d");
+        assert!(!a.ui.get_split());
 
         press(&a, &[Key::Control], "w");
         assert_eq!(a.pane().tabs.borrow().len(), 1);

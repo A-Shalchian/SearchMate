@@ -82,7 +82,7 @@ impl App {
     }
 
     fn drop_target(&self, hover: &Hover) -> Option<(Spot, PathBuf, Mode)> {
-        if self.ui.get_bulk_open() || self.ui.get_preview_open() {
+        if self.ui.get_bulk_open() || self.ui.get_preview_open() || self.ui.get_palette_open() {
             return None;
         }
         let scale = self.ui.window().scale_factor();

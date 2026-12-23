@@ -8,10 +8,11 @@ pub struct Settings {
     pub tabs: [Vec<PathBuf>; 2],
     pub active: [usize; 2],
     pub pins: Vec<PathBuf>,
+    pub recent: Vec<PathBuf>,
 }
 
 fn file() -> Option<PathBuf> {
-    if cfg!(test) { None } else { Some(dirs::config_dir()?.join("SearchMate").join("explorer.txt")) }
+    if cfg!(test) { None } else { Some(searchmate_core::config::dir()?.join("explorer.txt")) }
 }
 
 impl Settings {
@@ -41,6 +42,7 @@ impl Settings {
                 "left-active" => s.active[0] = value.parse().unwrap_or(0),
                 "right-active" => s.active[1] = value.parse().unwrap_or(0),
                 "pin" => s.pins.push(value.into()),
+                "recent" => s.recent.push(value.into()),
                 _ => {}
             }
         }
@@ -52,7 +54,7 @@ impl Settings {
             "view={}\nsplit={}\nsizes={}\nleft-active={}\nright-active={}\n",
             self.view, self.split, self.sizes, self.active[0], self.active[1]
         );
-        for (key, paths) in [("left", &self.tabs[0]), ("right", &self.tabs[1]), ("pin", &self.pins)] {
+        for (key, paths) in [("left", &self.tabs[0]), ("right", &self.tabs[1]), ("pin", &self.pins), ("recent", &self.recent)] {
             for path in paths {
                 out += &format!("{key}={}\n", path.display());
             }
@@ -74,6 +76,7 @@ mod tests {
             tabs: [vec!["C:\\a=b".into(), "D:\\".into()], vec!["C:\\\u{fc}".into()]],
             active: [1, 0],
             pins: vec!["C:\\pin".into()],
+            recent: vec!["C:\\seen".into()],
         };
         assert_eq!(Settings::parse(&s.to_text()), s);
         assert_eq!(Settings::parse("junk\nview=x\n"), Settings::default());

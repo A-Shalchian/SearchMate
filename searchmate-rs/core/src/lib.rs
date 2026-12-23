@@ -2,21 +2,32 @@ pub mod actions;
 pub mod archive;
 pub mod bulk;
 pub mod clipboard;
+pub mod compare;
 pub mod config;
 pub mod dragdrop;
 pub mod drive;
+pub mod dupes;
 pub mod fileops;
+pub mod git;
 pub mod glass;
 pub mod hotkey;
 pub mod icon;
 pub mod idle;
 pub mod index;
+pub mod inside;
 pub mod metrics;
+pub mod pages;
+pub mod phone;
+pub mod play;
+pub mod query;
 pub mod search;
+pub mod sftp;
 pub mod shell;
 pub mod single;
 pub mod sizes;
+pub mod space;
 pub mod system;
+pub mod tags;
 pub mod tray;
 pub mod update;
 pub mod watch;
@@ -25,7 +36,7 @@ pub mod winmenu;
 pub const NAME: &str = "SearchMate";
 
 pub use index::{Entry, Index, IndexHandle};
-pub use search::{search, Hit};
+pub use search::{score as score_name, search, Hit};
 
 pub fn file_badge(name: &str, is_dir: bool) -> (&'static str, [u8; 3]) {
     if is_dir {

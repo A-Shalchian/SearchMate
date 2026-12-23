@@ -5,6 +5,7 @@ mod drives;
 mod drop;
 mod files;
 mod listing;
+mod palette;
 mod pane;
 mod pane_ui;
 mod preview;
@@ -60,6 +61,8 @@ struct App {
     save_id: Cell<u64>,
     preview_id: Cell<u64>,
     bulk: RefCell<Vec<(PathBuf, bool)>>,
+    palette: RefCell<Vec<palette::Choice>>,
+    recent: RefCell<Vec<PathBuf>>,
     dragging: Cell<bool>,
     idle_id: Cell<u64>,
     focused: Cell<bool>,
@@ -155,6 +158,7 @@ impl App {
         let mut settings = self.settings.borrow_mut();
         settings.view = self.pane().ui.get_view();
         settings.sizes = self.ui.get_show_sizes();
+        settings.recent = self.recent.borrow().clone();
         if self.keep_tabs {
             settings.split = self.ui.get_split();
             for pane in &self.panes {
@@ -213,6 +217,15 @@ impl App {
             "zip" => self.zip(),
             "unzip" => self.unzip(),
             "pin" => self.pin(),
+            "palette" => self.open_palette(),
+            "palette-close" => self.close_palette(),
+            "hidden" => pane.toggle_hidden(),
+            "main-explorer" => self.toggle_main_explorer(),
+            "terminal" | "vscode" => {
+                let path = pane.selected().and_then(|row| pane.rows.path(row)).unwrap_or_else(|| pane.path());
+                let path = path.to_string_lossy();
+                if name == "terminal" { actions::open_terminal(&path) } else { actions::open_in_vscode(&path) }
+            }
             "bulk-close" => self.close_bulk(),
             "bulk-apply" => self.apply_bulk(),
             "windows-menu" => {
@@ -228,13 +241,14 @@ impl App {
                 }
             }
             _ => {
+                if let Some(view) = name.strip_prefix("view-").and_then(|v| v.parse().ok()) {
+                    return self.choose_view(view);
+                }
                 let Some(row) = pane.selected() else { return };
                 let Some(path) = pane.rows.path(row) else { return };
                 let path = path.to_string_lossy();
                 match name {
                     "open-in-tab" => pane.open_in_tab(row),
-                    "vscode" => actions::open_in_vscode(&path),
-                    "terminal" => actions::open_terminal(&path),
                     "windows-explorer" => actions::show_in_explorer(&path),
                     _ => {}
                 }
@@ -242,7 +256,7 @@ impl App {
         }
     }
 
-    /// `field` says what has the keyboard: 0 the list, 1 search, 2 address, 3 a rename box, 4 bulk rename, 5 preview.
+    /// `field` says what has the keyboard: 0 the list, 1 search, 2 address, 3 a rename box, 4 bulk rename, 5 preview, 6 the command palette.
     fn key(&self, text: &str, ctrl: bool, shift: bool, alt: bool, field: i32) -> bool {
         let is = |k: Key| text == SharedString::from(k).as_str();
         let pane = self.pane();
@@ -251,6 +265,16 @@ impl App {
                 if field == 3 { pane.stop_rename() } else { self.close_bulk() }
             }
             return is(Key::Escape);
+        }
+        if field == 6 {
+            match () {
+                _ if is(Key::Escape) || (ctrl && text.eq_ignore_ascii_case("k")) => self.close_palette(),
+                _ if is(Key::DownArrow) => self.move_in_palette(1),
+                _ if is(Key::UpArrow) => self.move_in_palette(-1),
+                _ if is(Key::Return) => self.run_palette(self.ui.get_palette_selected() as usize),
+                _ => return false,
+            }
+            return true;
         }
         let columns = pane.ui.get_columns();
         let step = match () {
@@ -287,6 +311,9 @@ impl App {
                 "f" => self.ui.invoke_focus_search(),
                 "l" => self.ui.invoke_focus_address(),
                 "h" => pane.toggle_hidden(),
+                "k" => self.command("palette"),
+                "e" => self.command("vscode"),
+                "`" => self.command("terminal"),
                 "n" if shift => self.command("new-folder"),
                 "c" if shift => self.command("copy-path"),
                 "a" if field == 0 => self.command("select-all"),
@@ -525,6 +552,8 @@ fn build(settings: Settings, folder: Option<PathBuf>) -> Result<Rc<App>, slint::
         places: RefCell::default(),
         files: Default::default(),
         drives: Default::default(),
+        recent: RefCell::new(settings.recent.clone()),
+        palette: RefCell::default(),
         settings: RefCell::new(settings),
         keep_tabs,
         save_id: Cell::new(0),
@@ -567,6 +596,8 @@ fn build(settings: Settings, folder: Option<PathBuf>) -> Result<Rc<App>, slint::
     ui.on_select_tab(|i| with_app(|a| a.pane().select_tab(i as usize)));
     ui.on_close_tab(|i| with_app(|a| a.close_tab(i as usize)));
     ui.on_unpin(|i| with_app(|a| a.unpin(i as usize)));
+    ui.on_palette_changed(|text| with_app(|a| a.palette_changed(&text)));
+    ui.on_palette_run(|i| with_app(|a| a.run_palette(i as usize)));
     ui.on_bulk_changed(|| with_app(|a| a.bulk_changed()));
     ui.on_open_place(|i, in_tab| {
         with_app(|a| {

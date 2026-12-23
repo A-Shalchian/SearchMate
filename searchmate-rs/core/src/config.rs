@@ -9,8 +9,13 @@ pub struct Old {
     pub hotkey: Option<String>,
 }
 
+/// Where settings live. SEARCHMATE_CONFIG points it somewhere else for testing.
+pub fn dir() -> Option<PathBuf> {
+    std::env::var_os("SEARCHMATE_CONFIG").map(PathBuf::from).or_else(|| Some(dirs::config_dir()?.join(crate::NAME)))
+}
+
 pub fn old() -> Old {
-    let file = dirs::config_dir().map(|d| d.join("searchmate").join("config.json"));
+    let file = dir().map(|d| d.join("config.json"));
     file.and_then(|f| std::fs::read_to_string(f).ok()).map(|t| parse(&t)).unwrap_or_default()
 }
 

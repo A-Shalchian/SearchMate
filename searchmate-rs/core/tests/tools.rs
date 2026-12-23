@@ -119,3 +119,99 @@ fn sizes_and_live_changes() {
     assert!(changes.recv_timeout(Duration::from_secs(3)).is_err());
     fs::remove_dir_all(t).unwrap();
 }
+
+mod finding {
+    use searchmate_core::compare::{self, Kind};
+    use searchmate_core::{dupes, git, space};
+    use std::fs;
+    use std::path::{Path, PathBuf};
+    use std::sync::atomic::{AtomicBool, AtomicU64};
+
+    fn folder(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("sm-{name}-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn duplicates_need_equal_contents() {
+        let dir = folder("dupes");
+        fs::create_dir_all(dir.join("in")).unwrap();
+        let mut big = vec![7u8; 200_000];
+        fs::write(dir.join("a.bin"), &big).unwrap();
+        fs::write(dir.join("in").join("b.bin"), &big).unwrap();
+        big[150_000] = 8;
+        fs::write(dir.join("almost.bin"), &big).unwrap();
+        fs::write(dir.join("s1.txt"), "same").unwrap();
+        fs::write(dir.join("s2.txt"), "same").unwrap();
+        fs::write(dir.join("s3.txt"), "diff").unwrap();
+        fs::write(dir.join("empty1"), "").unwrap();
+        fs::write(dir.join("empty2"), "").unwrap();
+        fs::hard_link(dir.join("almost.bin"), dir.join("linked.bin")).unwrap();
+        let groups = dupes::find(&dir, 0, &Default::default());
+        assert_eq!(groups.len(), 2, "{groups:?}");
+        assert_eq!(groups[0].files, [dir.join("a.bin"), dir.join("in").join("b.bin")]);
+        assert_eq!(groups[1].files, [dir.join("s1.txt"), dir.join("s2.txt")]);
+        assert_eq!(dupes::find(&dir, 1000, &Default::default()).len(), 1);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn compares_two_folders() {
+        let dir = folder("compare");
+        let (a, b) = (dir.join("a"), dir.join("b"));
+        fs::create_dir_all(a.join("both")).unwrap();
+        fs::create_dir_all(b.join("BOTH")).unwrap();
+        fs::create_dir_all(a.join("new").join("deep")).unwrap();
+        fs::write(a.join("both").join("same.txt"), "same").unwrap();
+        fs::write(b.join("BOTH").join("same.txt"), "same").unwrap();
+        fs::write(b.join("BOTH").join("extra.txt"), "x").unwrap();
+        fs::write(b.join("old.txt"), "old").unwrap();
+        fs::write(a.join("old.txt"), "newer").unwrap();
+        let hour_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+        for old in [b.join("old.txt"), b.join("BOTH").join("same.txt")] {
+            fs::File::options().write(true).open(old).unwrap().set_modified(hour_ago).unwrap();
+        }
+        let mut found = compare::folders(&a, &b, &AtomicBool::new(false)).unwrap();
+        found.sort_by(|x, y| x.path.cmp(&y.path));
+        let found: Vec<_> = found.iter().map(|d| (d.path.as_path(), d.kind)).collect();
+        let both = Path::new("both").join("extra.txt");
+        assert_eq!(found, [(both.as_path(), Kind::OnlyRight), (Path::new("new"), Kind::OnlyLeft), (Path::new("old.txt"), Kind::NewerLeft)]);
+        assert!(compare::folders(&a, &dir.join("missing"), &AtomicBool::new(false)).is_err());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn space_adds_up() {
+        let dir = folder("space");
+        fs::create_dir_all(dir.join("in")).unwrap();
+        fs::write(dir.join("in").join("big.bin"), vec![0u8; 1 << 20]).unwrap();
+        fs::write(dir.join("small.txt"), "small").unwrap();
+        let root = space::scan(&dir, "root".into(), &AtomicBool::new(false), &AtomicU64::new(0));
+        assert_eq!(root.size, (1 << 20) + 5);
+        assert_eq!(root.children.len(), 1);
+        assert_eq!(root.children[0].children[0].name, "big.bin");
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn git_marks_a_real_repository() {
+        let dir = folder("git");
+        let git = |args: &[&str]| std::process::Command::new("git").args(args).current_dir(&dir).output().unwrap();
+        git(&["init", "-b", "main"]);
+        fs::create_dir_all(dir.join("src")).unwrap();
+        fs::write(dir.join("src").join("a.txt"), "a").unwrap();
+        fs::write(dir.join("done.txt"), "a").unwrap();
+        git(&["add", "."]);
+        git(&["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-m", "x"]);
+        fs::write(dir.join("src").join("a.txt"), "changed").unwrap();
+        fs::write(dir.join("new.txt"), "n").unwrap();
+        let state = git::state(&dir).unwrap();
+        assert_eq!(state.branch, "main");
+        assert_eq!(state.marks.get("src"), Some(&git::Mark::Changed));
+        assert_eq!(state.marks.get("new.txt"), Some(&git::Mark::New));
+        assert_eq!(state.marks.len(), 2);
+        assert_eq!(git::state(&dir.join("src")).unwrap().marks.get("a.txt"), Some(&git::Mark::Changed));
+        fs::remove_dir_all(dir).unwrap();
+    }
+}

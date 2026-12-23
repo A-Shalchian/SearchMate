@@ -4,6 +4,7 @@ export struct Row { name: string, icon: image, modified: string, size: string, s
 export struct TabItem { title: string }
 export struct Place { label: string, path: string, icon: image, detail: string, used: float, pinned: bool }
 export struct Change { from: string, to: string }
+export struct PaletteItem { title: string, detail: string, folder: bool }
 
 component Glyph inherits Text {
     font-family: "Segoe Fluent Icons";
@@ -227,8 +228,8 @@ component FilePane inherits Rectangle {
                                 MenuItem { title: "Pin to sidebar"; enabled: root.folder-selected; activated => { root.command("pin"); } }
                                 MenuSeparator { }
                                 MenuItem { title: "Copy path\u{9}Ctrl+Shift+C"; activated => { root.command("copy-path"); } }
-                                MenuItem { title: "Open in VS Code"; activated => { root.command("vscode"); } }
-                                MenuItem { title: "Open in Terminal"; activated => { root.command("terminal"); } }
+                                MenuItem { title: "Open in VS Code\u{9}Ctrl+E"; activated => { root.command("vscode"); } }
+                                MenuItem { title: "Open in Terminal\u{9}Ctrl+`"; activated => { root.command("terminal"); } }
                                 MenuItem { title: "Show in Windows Explorer"; activated => { root.command("windows-explorer"); } }
                                 MenuSeparator { }
                                 MenuItem { title: "Show more options"; activated => { root.command("windows-menu"); } }
@@ -480,6 +481,11 @@ export component Explorer inherits Window {
     in property <string> preview-text;
     in property <image> preview-image;
 
+    in property <bool> palette-open;
+    in property <[PaletteItem]> palette-items;
+    in-out property <int> palette-selected;
+    in-out property <string> palette-text <=> palette-field.text;
+
     in-out property <bool> bulk-open;
     in-out property <bool> bulk-numbered;
     in property <int> bulk-count;
@@ -514,12 +520,23 @@ export component Explorer inherits Window {
     callback open-place(int, bool);
     callback unpin(int);
     callback bulk-changed();
+    callback palette-changed(string);
+    callback palette-run(int);
 
     public function focus-list(pane: int) {
         if (pane == 1) { right.focus-list(); } else { left.focus-list(); }
     }
     public function focus-search() { search-field.activate(); }
     public function focus-address() { address-field.activate(); }
+    public function focus-palette() { palette-field.activate(); }
+    public function pick-palette(i: int) {
+        root.palette-selected = i;
+        if (i * 34px < -palette-list.content-y) {
+            palette-list.content-y = -i * 34px;
+        } else if ((i + 1) * 34px > -palette-list.content-y + palette-list.height) {
+            palette-list.content-y = palette-list.height - (i + 1) * 34px;
+        }
+    }
     public function focus-bulk() {
         if (root.bulk-numbered) { base-field.activate(); } else { find-field.activate(); }
     }
@@ -547,7 +564,7 @@ export component Explorer inherits Window {
     FocusScope {
         capture-key-pressed(e) => {
             if (root.key(e.text, e.modifiers.control, e.modifiers.shift, e.modifiers.alt,
-                root.bulk-open ? 4 : root.preview-open ? 5 : left.renaming >= 0 || right.renaming >= 0 ? 3
+                root.palette-open ? 6 : root.bulk-open ? 4 : root.preview-open ? 5 : left.renaming >= 0 || right.renaming >= 0 ? 3
                 : address-field.focused ? 2 : search-field.focused ? 1 : 0)) {
                 return accept;
             }
@@ -632,6 +649,7 @@ export component Explorer inherits Window {
                         placeholder: "Search " + root.search-in;
                         edited(t) => { root.search(t); }
                     }
+                    ToolButton { glyph: "\u{e756}"; clicked => { root.command("palette"); } }
                     TextButton { width: 96px; height: 32px; text: root.scope; clicked => { root.command("scope"); } }
                 }
             }
@@ -795,6 +813,44 @@ export component Explorer inherits Window {
                             width: min(parent.width, root.preview-image.width * 1phx);
                             height: min(parent.height, root.preview-image.height * 1phx);
                             image-fit: contain;
+                        }
+                    }
+                }
+            }
+        }
+
+        Overlay {
+            visible: root.palette-open;
+            dismissed => { root.command("palette-close"); }
+            Rectangle {
+                y: 60px;
+                width: min(parent.width - 60px, 560px);
+                height: 56px + palette-list.height;
+                border-radius: 10px;
+                border-width: 1px;
+                border-color: #ffffff24;
+                background: #232326;
+                clip: true;
+                TouchArea { }
+                VerticalLayout {
+                    padding: 8px;
+                    spacing: 6px;
+                    palette-field := Field { placeholder: "Type a command or a folder name"; edited(t) => { root.palette-changed(t); } }
+                    palette-list := ListView {
+                        height: clamp(root.palette-items.length, 1, 10) * 34px;
+                        for item[i] in root.palette-items: Rectangle {
+                            height: 34px;
+                            border-radius: 5px;
+                            background: i == root.palette-selected ? #ffffff1c : item-touch.has-hover ? #ffffff0c : transparent;
+                            item-touch := TouchArea { clicked => { root.palette-run(i); } }
+                            HorizontalLayout {
+                                padding-left: 10px;
+                                padding-right: 14px;
+                                spacing: 12px;
+                                Glyph { width: 16px; text: item.folder ? "\u{e8b7}" : "\u{e756}"; opacity: 0.6; }
+                                Text { text: item.title; color: #ffffffeb; vertical-alignment: center; }
+                                Text { horizontal-stretch: 1; text: item.detail; color: #ffffff70; font-size: 11.5px; overflow: elide; horizontal-alignment: TextHorizontalAlignment.right; vertical-alignment: center; }
+                            }
                         }
                     }
                 }

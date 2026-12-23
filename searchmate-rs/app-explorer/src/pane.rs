@@ -190,6 +190,7 @@ impl Pane {
         if self.is_active() {
             self.ui.focus_list();
         }
+        app().remember_folder(self.path());
         app().save_soon();
     }
 

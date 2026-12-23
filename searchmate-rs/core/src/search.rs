@@ -41,7 +41,8 @@ pub fn search(index: &Index, query: &str, max: usize) -> Vec<Hit> {
         .collect()
 }
 
-fn score(name: &str, terms: &[String]) -> u32 {
+/// How well a lowercase name fits all of the lowercase words. 0 means it does not.
+pub fn score(name: &str, terms: &[String]) -> u32 {
     let mut total = 0u32;
     for term in terms {
         let tl = term.len() as u32;
