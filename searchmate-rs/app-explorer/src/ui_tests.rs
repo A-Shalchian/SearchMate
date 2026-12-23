@@ -66,6 +66,24 @@ async fn until(what: &str, mut done: impl FnMut() -> bool) {
     }
 }
 
+/// Git makes its files read-only, and Windows does not delete those.
+fn remove_git(dir: &std::path::Path) {
+    fn writable(dir: &std::path::Path) {
+        for entry in std::fs::read_dir(dir).unwrap().flatten() {
+            if entry.path().is_dir() {
+                writable(&entry.path());
+            } else {
+                let mut rights = entry.metadata().unwrap().permissions();
+                #[allow(clippy::permissions_set_readonly_false)]
+                rights.set_readonly(false);
+                std::fs::set_permissions(entry.path(), rights).unwrap();
+            }
+        }
+    }
+    writable(&dir.join(".git"));
+    std::fs::remove_dir_all(dir.join(".git")).unwrap();
+}
+
 async fn pause() {
     let started = Instant::now();
     let mut first = true;
@@ -385,6 +403,126 @@ fn browse_tabs_search_and_sleep() {
         std::fs::remove_file(r.join("alpha").join("big.txt")).unwrap();
         press(&a, &[], Key::Escape);
         until("filters cleared", || names(&a).len() == 4).await;
+
+        a.pane().select(0);
+        a.command("tag-1");
+        a.pane().select(3);
+        a.command("tag-1");
+        let row_of = |a: &App, i: usize| a.pane().rows.row_data(i).unwrap();
+        assert_eq!((row_of(&a, 0).tag, row_of(&a, 1).tag, row_of(&a, 3).tag), (1, 0, 1));
+        std::fs::rename(r.join("notes.txt"), r.join("n2.txt")).unwrap();
+        std::fs::rename(r.join("n2.txt"), r.join("notes.txt")).unwrap();
+        a.command("rename");
+        pause().await;
+        press(&a, &[], "z");
+        press(&a, &[], Key::Return);
+        until("a tag follows a rename", || picked(&a) == ["z.txt"] && row_of(&a, 3).tag == 1).await;
+        a.command("tag-show-1");
+        assert_eq!(names(&a), ["alpha", "z.txt"]);
+        press(&a, &[], Key::Escape);
+        until("tags closed", || names(&a).len() == 4 && !a.pane().searching()).await;
+        press(&a, &[Key::Control], "z");
+        until("undo keeps the tag", || picked(&a) == ["notes.txt"] && row_of(&a, 3).tag == 1).await;
+        a.command("tag-0");
+        assert_eq!(row_of(&a, 3).tag, 0);
+
+        let git = |args: &[&str]| std::process::Command::new("git").args(args).current_dir(&r).output().unwrap();
+        git(&["init", "-b", "main"]);
+        git(&["add", "new.txt"]);
+        a.pane().refresh(false);
+        until("git marks", || a.ui.get_branch() == "main" && row_of(&a, 3).mark == 1).await;
+        remove_git(&r);
+        a.pane().refresh(false);
+        until("git marks gone", || a.ui.get_branch().is_empty() && row_of(&a, 3).mark == 0).await;
+
+        std::fs::write(r.join("alpha").join("map.bin"), vec![1u8; 600 << 10]).unwrap();
+        a.command("map");
+        until("space map", || a.ui.get_map_blocks().row_count() == 2).await;
+        let block = a.ui.get_map_blocks().row_data(1).unwrap();
+        assert!(block.name == "map.bin" && block.inner && a.ui.get_map_blocks().row_data(0).unwrap().folder);
+        a.open_block(0);
+        assert!(a.ui.get_map_title().ends_with("alpha") && a.ui.get_map_up());
+        press(&a, &[], Key::Backspace);
+        assert!(!a.ui.get_map_up());
+        a.open_block(1);
+        until("a file in the map is shown in the list", || !a.ui.get_map_open() && picked(&a) == ["map.bin"]).await;
+        std::fs::remove_file(r.join("alpha").join("map.bin")).unwrap();
+        a.pane().go_to(&r.to_string_lossy());
+        until("back from the map", || names(&a).len() == 4).await;
+
+        std::fs::write(r.join("code.rs"), "let x = 1;\n// note").unwrap();
+        until("code file", || names(&a).len() == 5).await;
+        a.pane().select(2);
+        a.command("preview");
+        until("colored code", || a.ui.get_preview_code().row_count() == 2).await;
+        assert_eq!(a.ui.get_preview_code().row_data(0).unwrap().row_data(0).unwrap().text, "let");
+        a.command("preview");
+        assert_eq!(a.ui.get_preview_code().row_count(), 0);
+        std::fs::remove_file(r.join("code.rs")).unwrap();
+
+        std::fs::copy(r.join("notes.txt"), r.join("beta").join("twin.txt")).unwrap();
+        a.command("duplicates");
+        until("duplicates", || a.ui.get_report_rows().row_count() == 6).await;
+        assert!(!a.ui.get_report_ready());
+        a.pick_report(1);
+        assert!(a.ui.get_report_ready());
+        a.pick_report(2);
+        assert!(!a.ui.get_report_ready(), "one file of each group has to stay");
+        a.keep_one();
+        assert!(a.ui.get_report_ready());
+        assert_eq!(a.ui.get_report_rows().iter().map(|x| x.picked).collect::<Vec<_>>(), [false, false, true, false, false, true]);
+        press(&a, &[], Key::Escape);
+        assert!(!a.ui.get_report_open() && r.join("notes.txt").exists() && r.join("beta").join("twin.txt").exists());
+
+        press(&a, &[Key::Control], "d");
+        assert!(a.ui.get_split());
+        a.panes[1].go(r.join("beta"));
+        until("right shows beta", || a.panes[1].rows.items().len() == 1).await;
+        a.panes[0].go(r.join("alpha"));
+        until("left shows alpha", || a.panes[0].path() == r.join("alpha") && a.panes[0].rows.items().len() == 1).await;
+        a.command("compare");
+        until("differences", || a.ui.get_report_rows().row_count() == 4).await;
+        assert!(a.ui.get_report_ready());
+        a.apply_report();
+        until("missing items copied both ways", || {
+            r.join("alpha").join("twin.txt").exists() && r.join("beta").join("deep").join("report.exe").exists() && !a.busy()
+        }).await;
+        std::fs::remove_file(r.join("alpha").join("twin.txt")).unwrap();
+        std::fs::remove_file(r.join("beta").join("twin.txt")).unwrap();
+        std::fs::remove_dir_all(r.join("beta").join("deep")).unwrap();
+        press(&a, &[Key::Control], "d");
+        a.panes[0].go(r.clone());
+        until("one pane again", || !a.ui.get_split() && names(&a) == ["alpha", "beta", "new.txt", "notes.txt"]).await;
+
+        if std::path::Path::new(remote::TEST_SERVER).is_file() {
+            let text = r.to_string_lossy().replace('\\', "/");
+            let there = format!("sftp://test/{}{}", text[..1].to_lowercase(), &text[2..]);
+            a.pane().go_to(&there);
+            until("server folder", || a.pane().path() == std::path::Path::new(&there) && names(&a) == ["alpha", "beta", "new.txt", "notes.txt"]).await;
+            assert_eq!(a.ui.get_address(), there.as_str());
+            a.pane().query_changed("note");
+            assert_eq!(names(&a), ["notes.txt"]);
+            press(&a, &[], Key::Escape);
+            until("server search closed", || names(&a).len() == 4).await;
+            a.pane().select(3);
+            a.command("recycle");
+            assert!(!a.busy() && a.ui.get_status().contains("Deleting is off"));
+            let server = PathBuf::from(&there);
+            a.start(files::Job::Paste { sources: vec![server.join("alpha")], dest: r.join("beta"), mode: Mode::Move });
+            until("downloaded a folder", || !a.busy()).await;
+            assert!(r.join("alpha").is_dir(), "a move from a server leaves the files there");
+            assert_eq!(std::fs::read_to_string(r.join("beta").join("alpha").join("deep").join("report.exe")).unwrap(), "x");
+            a.start(files::Job::Paste { sources: vec![r.join("notes.txt")], dest: server.clone(), mode: Mode::Copy });
+            until("uploaded next to the old one", || !a.busy() && picked(&a) == ["notes (2).txt"]).await;
+            assert_eq!(std::fs::read_to_string(r.join("notes (2).txt")).unwrap(), "hello");
+            a.start(files::Job::Paste { sources: vec![server.join("notes (2).txt")], dest: server.join("beta"), mode: Mode::Move });
+            until("moved on the server", || !a.busy() && r.join("beta").join("notes (2).txt").exists()).await;
+            assert!(!r.join("notes (2).txt").exists());
+            std::fs::remove_file(r.join("beta").join("notes (2).txt")).unwrap();
+            std::fs::remove_dir_all(r.join("beta").join("alpha")).unwrap();
+            a.pane().go(r.clone());
+            until("back from the server", || a.pane().path() == r && names(&a).len() == 4).await;
+        }
 
         press(&a, &[Key::Control], "k");
         assert!(a.ui.get_palette_open() && a.ui.get_palette_items().row_count() > 20);

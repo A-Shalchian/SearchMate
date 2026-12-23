@@ -3,6 +3,9 @@ name = "searchmate-explorer"
 version.workspace = true
 edition = "2024"
 
+[features]
+shots = []
+
 [dependencies]
 dirs = "7.0.0"
 rayon = "1.12.0"

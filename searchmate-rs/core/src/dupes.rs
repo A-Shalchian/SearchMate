@@ -107,3 +107,9 @@ fn hash(path: &Path, limit: u64) -> io::Result<blake3::Hash> {
         };
     }
 }
+
+/// Reads both files to the end.
+pub fn same(a: &Path, b: &Path) -> bool {
+    let id = |f| file_id(f).ok();
+    id(a) != id(b) && matches!((hash(a, u64::MAX), hash(b, u64::MAX)), (Ok(x), Ok(y)) if x == y)
+}

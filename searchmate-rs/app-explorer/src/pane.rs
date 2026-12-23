@@ -1,11 +1,14 @@
+use crate::files::Job;
 use crate::listing::{self, Item, SortBy};
 use crate::pane_ui::PaneUi;
+use crate::remote::{self, is_away};
 use crate::rows::Rows;
 use crate::tab::{self, Tab};
 use crate::{Explorer, TabItem, app, count, on_ui_thread};
 use searchmate_core::index::Filter;
 use searchmate_core::watch::Watch;
 use searchmate_core::query::Query;
+use searchmate_core::tags::Tags;
 use searchmate_core::{Index, actions, metrics, shell, sizes};
 use slint::{ComponentHandle, ModelRc, Timer, VecModel};
 use std::cell::{Cell, RefCell};
@@ -67,6 +70,9 @@ pub struct Pane {
     /// selection shrinks to that row only when the button comes up.
     shrink_to: Cell<Option<usize>>,
     icon_threads: Cell<bool>,
+    pub git_busy: Cell<bool>,
+    pub git_again: Cell<bool>,
+    pub branch: RefCell<String>,
 }
 
 pub fn drive_letter(path: &Path) -> Option<char> {
@@ -80,9 +86,9 @@ pub fn drive_letter(path: &Path) -> Option<char> {
 }
 
 impl Pane {
-    pub fn new(win: &Explorer, side: usize, tabs: Vec<PathBuf>, active: usize) -> Pane {
+    pub fn new(win: &Explorer, side: usize, tabs: Vec<PathBuf>, active: usize, tags: Rc<RefCell<Tags>>) -> Pane {
         let ui = PaneUi { win: win.clone_strong(), right: side == 1 };
-        let rows = Rc::new(Rows::default());
+        let rows = Rc::new(Rows::new(tags));
         ui.set_rows(ModelRc::from(rows.clone()));
         Pane {
             side,
@@ -115,6 +121,9 @@ impl Pane {
             marquee_base: RefCell::default(),
             shrink_to: Cell::new(None),
             icon_threads: Cell::new(false),
+            git_busy: Cell::new(false),
+            git_again: Cell::new(false),
+            branch: RefCell::default(),
         }
     }
 
@@ -185,6 +194,8 @@ impl Pane {
         self.start_icon_threads();
         self.drop_index();
         self.forget_sizes();
+        self.rows.set_marks(HashMap::new());
+        self.branch.borrow_mut().clear();
         self.query.borrow_mut().clear();
         self.ui.set_searching(false);
         self.update_chrome();
@@ -207,13 +218,14 @@ impl Pane {
         let items: Vec<TabItem> = tabs.iter().map(|t| TabItem { title: t.title().into() }).collect();
         win.set_tabs(ModelRc::new(VecModel::from(items)));
         win.set_active_tab(self.active.get() as i32);
-        win.set_address(tab.path.to_string_lossy().as_ref().into());
+        win.set_address(remote::display(&tab.path).into());
         win.set_folder(tab.title().into());
         win.set_can_back(tab.can_go_back());
         win.set_can_forward(tab.can_go_forward());
-        win.set_can_up(tab.path.parent().is_some());
+        win.set_can_up(remote::parent(&tab.path).is_some());
         win.set_query(self.query.borrow().as_str().into());
         win.set_status(self.status.borrow().as_str().into());
+        win.set_branch(self.branch.borrow().as_str().into());
         let drive = self.whole_drive.get().then(|| drive_letter(&tab.path)).flatten().map(|d| format!("Drive {d}:"));
         win.set_search_in(drive.clone().unwrap_or_else(|| tab.title()).into());
         win.set_scope(drive.unwrap_or_else(|| "This folder".into()).into());
@@ -225,7 +237,10 @@ impl Pane {
         self.loading.set(true);
         self.stale.set(false);
         let (path, side, show_hidden) = (self.path(), self.side, self.show_hidden.get());
-        if self.watch.borrow().as_ref().is_none_or(|(watched, _)| *watched != path) {
+        if is_away(&path) {
+            *self.watch.borrow_mut() = None;
+            self.note("Connecting\u{2026}");
+        } else if self.watch.borrow().as_ref().is_none_or(|(watched, _)| *watched != path) {
             let changed = path.clone();
             let watch = Watch::new(&path, move || {
                 let changed = changed.clone();
@@ -237,7 +252,8 @@ impl Pane {
         let sizes = self.sizes.borrow().clone();
         std::thread::spawn(move || {
             let started = Instant::now();
-            let result = listing::read(&path, show_hidden).map(|mut items| {
+            let read = if is_away(&path) { remote::list(&path, show_hidden) } else { listing::read(&path, show_hidden) };
+            let result = read.map(|mut items| {
                 listing::fill_sizes(&mut items, &sizes);
                 listing::sort(&mut items, by, ascending);
                 items
@@ -252,6 +268,7 @@ impl Pane {
                 if !(only_if_changed && result.as_ref().is_ok_and(|items| *items == **pane.listing.borrow())) {
                     pane.show_listing(result, took, reveal);
                 }
+                pane.read_git();
                 pane.catch_up();
                 if !app.focused.get() {
                     app.check_idle();
@@ -479,7 +496,11 @@ impl Pane {
                 let targets: Vec<(PathBuf, bool)> =
                     rows.iter().filter_map(|&i| Some((self.rows.path(i)?, self.rows.items()[i].is_dir))).collect();
                 for (path, is_dir) in targets {
-                    if is_dir { self.new_tab(path) } else { actions::open(&path.to_string_lossy()) }
+                    match is_dir {
+                        true => self.new_tab(path),
+                        false if is_away(&path) => app().start(Job::Fetch(path)),
+                        false => actions::open(&path.to_string_lossy()),
+                    }
                 }
             }
         }
@@ -487,7 +508,11 @@ impl Pane {
 
     pub fn open_row(&self, row: usize) {
         let Some(path) = self.rows.path(row) else { return };
-        if self.rows.items()[row].is_dir { self.go(path) } else { actions::open(&path.to_string_lossy()) }
+        match self.rows.items()[row].is_dir {
+            true => self.go(path),
+            false if is_away(&path) => app().start(Job::Fetch(path)),
+            false => actions::open(&path.to_string_lossy()),
+        }
     }
 
     pub fn open_in_tab(&self, row: usize) {
@@ -553,7 +578,7 @@ impl Pane {
     }
 
     pub fn measure_folders(&self) {
-        if !self.ui.win.get_show_sizes() || self.sizes_cancel.borrow().is_some() {
+        if is_away(&self.path()) || !self.ui.win.get_show_sizes() || self.sizes_cancel.borrow().is_some() {
             return;
         }
         let known = self.sizes.borrow();
@@ -634,6 +659,19 @@ impl Pane {
         if !self.pick_first_hit.get() {
             self.select_none();
         }
+        if let Some(color) = self.query.borrow().trim().strip_prefix("tag:") {
+            let color = crate::marks::color_number(color.trim());
+            let paths = color.map(|c| self.rows.tags.borrow().with(c)).unwrap_or_default();
+            self.note(if color.is_some() { count(paths.len(), "tagged item") } else { "Colors: red, orange, yellow, green, blue, purple".into() });
+            return self.show_paths(paths);
+        }
+        if is_away(&self.path()) {
+            let terms: Vec<String> = self.query.borrow().to_lowercase().split_whitespace().map(str::to_owned).collect();
+            let fits = |i: &&Item| searchmate_core::score_name(&i.name.to_lowercase(), &terms) > 0;
+            let items: Vec<Item> = self.listing.borrow().iter().filter(fits).cloned().collect();
+            self.note(format!("{} in this folder", count(items.len(), "result")));
+            return self.show_results(items);
+        }
         let drive = self.whole_drive.get().then(|| drive_letter(&self.path())).flatten();
         let index = match drive {
             Some(letter) => app().drive_index(letter),
@@ -686,7 +724,7 @@ impl Pane {
 
     pub fn go_up(&self) {
         let path = self.path();
-        if let Some(parent) = path.parent() {
+        if let Some(parent) = remote::parent(&path) {
             self.tabs.borrow_mut()[self.active.get()].go(parent.to_path_buf());
             self.open_location(Reveal::Names(vec![tab::title(&path)]));
         }
@@ -699,6 +737,14 @@ impl Pane {
         }
         let text = if text.len() == 2 && text.ends_with(':') { format!("{text}\\") } else { text };
         let side = self.side;
+        if is_away(Path::new(&text)) {
+            self.note("Connecting\u{2026}");
+            std::thread::spawn(move || {
+                let path = remote::resolve(&text);
+                on_ui_thread(move |app| app.panes[side].go(path));
+            });
+            return;
+        }
         std::thread::spawn(move || {
             let path = PathBuf::from(text);
             let file_name = path.is_file().then(|| tab::title(&path));

@@ -1,6 +1,6 @@
 use crate::Row;
 use crate::listing::Item;
-use searchmate_core::{icon::Rgba, shell};
+use searchmate_core::{icon::Rgba, shell, tags::Tags};
 use slint::{Image, Model, ModelNotify, ModelTracker, Rgba8Pixel, SharedPixelBuffer};
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -60,6 +60,9 @@ pub struct Rows {
     clock: Cell<u64>,
     waiting: RefCell<HashMap<IconKey, usize>>,
     queue: Arc<IconQueue>,
+    /// What git says about each name in this folder.
+    marks: RefCell<HashMap<String, i32>>,
+    pub tags: Rc<RefCell<Tags>>,
     notify: ModelNotify,
 }
 
@@ -80,6 +83,23 @@ impl Rows {
     pub fn update(&self, items: Rc<Vec<Item>>) {
         let old = self.items.replace(items.clone());
         for (row, _) in old.iter().zip(items.iter()).enumerate().filter(|(_, (a, b))| a != b) {
+            self.notify.row_changed(row);
+        }
+    }
+
+    pub fn new(tags: Rc<RefCell<Tags>>) -> Rows {
+        Rows { tags, ..Rows::default() }
+    }
+
+    pub fn set_marks(&self, marks: HashMap<String, i32>) {
+        if *self.marks.borrow() != marks {
+            *self.marks.borrow_mut() = marks;
+            self.redraw();
+        }
+    }
+
+    pub fn redraw(&self) {
+        for row in 0..self.row_count() {
             self.notify.row_changed(row);
         }
     }
@@ -138,9 +158,7 @@ impl Rows {
             return;
         }
         *self.cut.borrow_mut() = new;
-        for row in 0..self.row_count() {
-            self.notify.row_changed(row);
-        }
+        self.redraw();
     }
 
     pub fn icon_ready(&self, key: IconKey, icon: Option<Rgba>) {
@@ -241,6 +259,8 @@ impl Model for Rows {
             size: if item.folder.is_some() || (item.is_dir && item.size == 0) { "".into() } else { shell::format_size(item.size).into() },
             selected: self.is_selected(row),
             cut,
+            mark: if item.folder.is_none() { self.marks.borrow().get(&item.name).copied().unwrap_or(0) } else { 0 },
+            tag: if self.tags.borrow().is_empty() { 0 } else { self.path(row).map_or(0, |p| self.tags.borrow().get(&p) as i32) },
         })
     }
 

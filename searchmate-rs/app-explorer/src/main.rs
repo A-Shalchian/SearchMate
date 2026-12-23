@@ -7,12 +7,17 @@ mod files;
 mod find;
 mod highlight;
 mod listing;
+mod marks;
 mod palette;
 mod pane;
 mod pane_ui;
 mod preview;
+mod remote;
+mod report;
 mod rows;
 mod settings;
+#[cfg(feature = "shots")]
+mod shots;
 mod space_map;
 mod tab;
 
@@ -67,7 +72,10 @@ struct App {
     palette: RefCell<Vec<palette::Choice>>,
     player: RefCell<Option<searchmate_core::play::Player>>,
     map: space_map::Map,
+    report: report::Report,
+    tags: Rc<RefCell<searchmate_core::tags::Tags>>,
     recent: RefCell<Vec<PathBuf>>,
+    phones: RefCell<Vec<String>>,
     dragging: Cell<bool>,
     idle_id: Cell<u64>,
     focused: Cell<bool>,
@@ -195,6 +203,9 @@ impl App {
 
     fn command(&self, name: &str) {
         let pane = self.pane();
+        if remote::is_away(&pane.path()) && matches!(name, "terminal" | "vscode" | "windows-menu" | "windows-explorer") {
+            return pane.note("This works only for files on this computer");
+        }
         match name {
             "new-tab" => pane.new_tab(pane.path()),
             "back" => pane.travel(Tab::go_back),
@@ -229,6 +240,12 @@ impl App {
             "map-up" => self.map_up(),
             "map-list" => self.map_to_list(),
             "map-close" => self.close_map(),
+            "duplicates" => self.find_duplicates(),
+            "compare" => self.compare_panes(),
+            "report-close" => self.close_report(),
+            "report-keep-one" => self.keep_one(),
+            "report-apply" => self.apply_report(),
+            "server" => self.ask_for_server(),
             "palette" => self.open_palette(),
             "palette-close" => self.close_palette(),
             "search-inside" => pane.search_inside(),
@@ -254,6 +271,12 @@ impl App {
                 }
             }
             _ => {
+                if let Some(color) = name.strip_prefix("tag-show-").and_then(|c| c.parse().ok()) {
+                    return self.show_tagged(color);
+                }
+                if let Some(color) = name.strip_prefix("tag-").and_then(|c| c.parse().ok()) {
+                    return self.tag_selected(color);
+                }
                 if let Some(view) = name.strip_prefix("view-").and_then(|v| v.parse().ok()) {
                     return self.choose_view(view);
                 }
@@ -269,7 +292,7 @@ impl App {
         }
     }
 
-    /// `field` says what has the keyboard: 0 the list, 1 search, 2 address, 3 a rename box, 4 bulk rename, 5 preview, 6 the command palette, 7 the disk space map.
+    /// `field` says what has the keyboard: 0 the list, 1 search, 2 address, 3 a rename box, 4 bulk rename, 5 preview, 6 the command palette, 7 the disk space map, 8 duplicates or folder differences.
     fn key(&self, text: &str, ctrl: bool, shift: bool, alt: bool, field: i32) -> bool {
         let is = |k: Key| text == SharedString::from(k).as_str();
         let pane = self.pane();
@@ -286,6 +309,12 @@ impl App {
                 _ if is(Key::UpArrow) => self.move_in_palette(-1),
                 _ if is(Key::Return) => self.run_palette(self.ui.get_palette_selected() as usize),
                 _ => return false,
+            }
+            return true;
+        }
+        if field == 8 {
+            if is(Key::Escape) {
+                self.close_report();
             }
             return true;
         }
@@ -431,8 +460,10 @@ impl App {
                 self.toggle_preview();
             }
             self.close_map();
+            self.close_report();
             self.panes.iter().filter(|p| p.visible()).for_each(Pane::sleep);
             self.drop_drives();
+            remote::disconnect();
         }
         idle::enter();
         self.report_memory("minimized");
@@ -476,10 +507,12 @@ impl App {
         match event {
             WindowEvent::Focused(true) => {
                 self.focused.set(true);
+                self.reload_tags();
+                self.look_for_phones();
                 let was_asleep = self.asleep.get();
                 self.wake();
                 if !was_asleep {
-                    self.panes.iter().filter(|p| p.visible() && !p.searching()).for_each(|p| p.refresh(true));
+                    self.panes.iter().filter(|p| p.visible() && !p.searching() && !remote::is_away(&p.path())).for_each(|p| p.refresh(true));
                 }
             }
             WindowEvent::Focused(false) => {
@@ -497,6 +530,7 @@ impl App {
 
     fn load_places(&self) {
         let pins = self.settings.borrow().pins.clone();
+        let phones = self.phones.borrow().clone();
         std::thread::spawn(move || {
             shell::init_thread();
             let mut places: Vec<(String, PathBuf, String, f32, Option<Rgba>, bool)> = Vec::new();
@@ -529,12 +563,17 @@ impl App {
                 let icon = shell::path_icon(&d.root);
                 places.push((d.label, d.root.into(), detail, used, icon, false));
             }
+            for name in phones {
+                let path = PathBuf::from(format!("phone:{name}"));
+                places.push((name, path, String::new(), 0.0, None, false));
+            }
             on_ui_thread(move |app| {
                 let items: Vec<Place> = places
                     .iter()
                     .map(|(label, path, detail, used, icon, pinned)| Place {
                         label: label.as_str().into(),
-                        path: path.to_string_lossy().as_ref().into(),
+                        path: remote::display(path).into(),
+                        glyph: if searchmate_core::phone::is_phone(path) { "\u{e8ea}" } else if remote::is_away(path) { "\u{e968}" } else { "" }.into(),
                         icon: icon.as_ref().map(rows::to_image).unwrap_or_default(),
                         detail: detail.as_str().into(),
                         used: *used,
@@ -567,9 +606,10 @@ fn build(settings: Settings, folder: Option<PathBuf>) -> Result<Rc<App>, slint::
     if tabs[0].is_empty() {
         tabs[0].push(folder.or_else(dirs::home_dir).unwrap_or_else(|| "C:\\".into()));
     }
+    let tags = Rc::new(RefCell::new(marks::load_tags()));
     let split = keep_tabs && settings.split && !tabs[1].is_empty();
     let [left, right] = tabs;
-    let panes = [Pane::new(&ui, 0, left, settings.active[0]), Pane::new(&ui, 1, right, settings.active[1])];
+    let panes = [Pane::new(&ui, 0, left, settings.active[0], tags.clone()), Pane::new(&ui, 1, right, settings.active[1], tags.clone())];
     ui.set_split(split);
     ui.set_show_sizes(settings.sizes);
     let app = Rc::new(App {
@@ -580,8 +620,11 @@ fn build(settings: Settings, folder: Option<PathBuf>) -> Result<Rc<App>, slint::
         drives: Default::default(),
         recent: RefCell::new(settings.recent.clone()),
         palette: RefCell::default(),
+        phones: RefCell::default(),
         player: RefCell::default(),
         map: Default::default(),
+        report: Default::default(),
+        tags,
         settings: RefCell::new(settings),
         keep_tabs,
         save_id: Cell::new(0),
@@ -626,6 +669,8 @@ fn build(settings: Settings, folder: Option<PathBuf>) -> Result<Rc<App>, slint::
     ui.on_unpin(|i| with_app(|a| a.unpin(i as usize)));
     ui.on_palette_changed(|text| with_app(|a| a.palette_changed(&text)));
     ui.on_palette_run(|i| with_app(|a| a.run_palette(i as usize)));
+    ui.on_pick_report(|i| with_app(|a| a.pick_report(i as usize)));
+    ui.on_show_reported(|i| with_app(|a| a.show_reported(i as usize)));
     ui.on_seek(|part| with_app(|a| a.seek(part)));
     ui.on_open_block(|i| with_app(|a| a.open_block(i as usize)));
     ui.on_map_resized(|| with_app(|a| a.draw_map()));
@@ -712,6 +757,8 @@ fn main() -> Result<(), slint::PlatformError> {
         let reveal = file.as_ref().map_or(Reveal::Top, |f| Reveal::Names(vec![tab::title(f)]));
         pane.open_location(reveal);
     }
+    #[cfg(feature = "shots")]
+    shots::listen();
     app.ui.show()?;
     slint::run_event_loop()
 }

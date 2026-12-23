@@ -16,6 +16,7 @@ const READ: u8 = 5;
 const WRITE: u8 = 6;
 const OPENDIR: u8 = 11;
 const READDIR: u8 = 12;
+const REMOVE: u8 = 13;
 const MKDIR: u8 = 14;
 const REALPATH: u8 = 16;
 const STAT: u8 = 17;
@@ -32,6 +33,7 @@ const END: u32 = 1;
 pub struct Entry {
     pub name: String,
     pub is_dir: bool,
+    pub is_link: bool,
     pub size: u64,
     /// Seconds since 1970.
     pub modified: u64,
@@ -146,12 +148,14 @@ impl Sftp {
         body.text()
     }
 
-    pub fn is_dir(&mut self, path: &str) -> io::Result<bool> {
+    pub fn entry(&mut self, path: &str) -> io::Result<Entry> {
         let (kind, mut body) = self.ask(STAT, &[&string(path)])?;
         if kind != ATTRIBUTES {
             return Err(io::Error::other("The server gave no details"));
         }
-        Ok(body.attributes()?.is_dir)
+        let a = body.attributes()?;
+        let name = path.rsplit('/').next().unwrap_or_default().to_owned();
+        Ok(Entry { name, is_dir: a.is_dir, is_link: false, size: a.size, modified: a.modified })
     }
 
     pub fn list(&mut self, path: &str) -> io::Result<Vec<Entry>> {
@@ -168,8 +172,8 @@ impl Sftp {
                             continue;
                         }
                         let is_dir = attributes.is_dir
-                            || attributes.is_link && self.is_dir(&format!("{}/{name}", path.trim_end_matches('/'))).unwrap_or(false);
-                        out.push(Entry { name, is_dir, size: attributes.size, modified: attributes.modified });
+                            || attributes.is_link && self.entry(&format!("{}/{name}", path.trim_end_matches('/'))).is_ok_and(|e| e.is_dir);
+                        out.push(Entry { name, is_dir, is_link: attributes.is_link, size: attributes.size, modified: attributes.modified });
                     }
                 }
                 Ok(_) => return Err(io::Error::other("The server sent no list")),
@@ -284,8 +288,12 @@ impl Sftp {
                 break;
             }
         }
-        let closed = self.ask(CLOSE, &[&bytes(&handle)]);
-        result.and(closed.map(drop))
+        let result = result.and(self.ask(CLOSE, &[&bytes(&handle)]).map(drop));
+        if result.is_err() {
+            // The file was made a moment ago by this call, so nobody loses anything.
+            let _ = self.ask(REMOVE, &[&string(path)]);
+        }
+        result
     }
 
     pub fn new_folder(&mut self, path: &str) -> io::Result<()> {
@@ -453,6 +461,7 @@ mod tests {
         sftp.upload(&mut &big[..], &format!("{root}/inner/up.bin"), |_| true).unwrap();
         assert!(std::fs::read(dir.join("inner").join("up.bin")).unwrap() == big);
         assert!(sftp.upload(&mut &b"x"[..], &format!("{root}/inner/up.bin"), |_| true).is_err(), "nothing is overwritten");
+        assert!(sftp.upload(&mut &big[..], &format!("{root}/half"), |_| false).is_err() && !dir.join("half").exists(), "no half files stay");
         assert!(std::fs::read(dir.join("inner").join("up.bin")).unwrap() == big);
         sftp.new_folder(&format!("{root}/made")).unwrap();
         sftp.rename(&format!("{root}/made"), &format!("{root}/named")).unwrap();

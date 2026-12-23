@@ -21,7 +21,8 @@ pub fn show_in_explorer(path: &str) {
 }
 
 pub fn open_in_vscode(path: &str) {
-    let _ = Command::new("cmd").args(["/C", "code", path]).creation_flags(CREATE_NO_WINDOW).spawn();
+    // Without the quotes, `cmd` would run what follows an `&` in a file name.
+    let _ = Command::new("cmd").raw_arg(format!("/D /C code \"{path}\"")).creation_flags(CREATE_NO_WINDOW).spawn();
 }
 
 pub fn open_terminal(path: &str) {

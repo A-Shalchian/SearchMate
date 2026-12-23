@@ -50,6 +50,10 @@ impl App {
         if paths.is_empty() || self.dragging.replace(true) {
             return;
         }
+        if paths.iter().any(|p| crate::remote::is_away(p)) {
+            self.dragging.set(false);
+            return self.note("Use Ctrl+C and Ctrl+V for files on a phone or a server");
+        }
         if cfg!(test) {
             return;
         }
@@ -82,7 +86,7 @@ impl App {
     }
 
     fn drop_target(&self, hover: &Hover) -> Option<(Spot, PathBuf, Mode)> {
-        if self.ui.get_bulk_open() || self.ui.get_preview_open() || self.ui.get_palette_open() || self.ui.get_map_open() {
+        if self.ui.get_bulk_open() || self.ui.get_preview_open() || self.ui.get_palette_open() || self.ui.get_map_open() || self.ui.get_report_open() {
             return None;
         }
         let scale = self.ui.window().scale_factor();

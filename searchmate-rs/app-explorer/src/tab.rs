@@ -45,7 +45,7 @@ impl Tab {
 }
 
 pub fn title(path: &Path) -> String {
-    path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| path.to_string_lossy().into_owned())
+    path.file_name().map(|n| n.to_string_lossy().trim_start_matches("phone:").to_owned()).unwrap_or_else(|| path.to_string_lossy().into_owned())
 }
 
 #[cfg(test)]

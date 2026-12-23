@@ -90,7 +90,8 @@ fn entries(folder: &IShellItem) -> io::Result<Vec<Entry>> {
         let modified = unsafe { details.GetFileTime(&MODIFIED) }.map_or(0, |t| (t.dwHighDateTime as u64) << 32 | t.dwLowDateTime as u64);
         Some(Entry {
             name: name(&item)?,
-            is_dir: has(&item, SFGAO_FOLDER) && !crate::phone::is_zip(&item),
+            is_dir: has(&item, SFGAO_FOLDER) && !is_zip(&item),
+            is_link: false,
             size: unsafe { details.GetUInt64(&SIZE) }.unwrap_or(0),
             modified: (modified / 10_000_000).saturating_sub(SECONDS_1601_TO_1970),
         })

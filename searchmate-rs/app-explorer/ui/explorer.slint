@@ -1,11 +1,12 @@
 import { ListView } from "std-widgets.slint";
 
-export struct Row { name: string, icon: image, modified: string, size: string, selected: bool, cut: bool }
+export struct Row { name: string, icon: image, modified: string, size: string, selected: bool, cut: bool, mark: int, tag: int }
 export struct TabItem { title: string }
-export struct Place { label: string, path: string, icon: image, detail: string, used: float, pinned: bool }
+export struct Place { glyph: string, label: string, path: string, icon: image, detail: string, used: float, pinned: bool }
 export struct Change { from: string, to: string }
 export struct Span { text: string, color: color }
 export struct MapBlock { x: length, y: length, w: length, h: length, name: string, size: string, hue: float, inner: bool, folder: bool }
+export struct ReportRow { title: string, detail: string, header: bool, can-pick: bool, picked: bool }
 export struct PaletteItem { title: string, detail: string, folder: bool }
 
 component Glyph inherits Text {
@@ -14,6 +15,17 @@ component Glyph inherits Text {
     color: #ffffffd0;
     horizontal-alignment: center;
     vertical-alignment: center;
+}
+
+component Dots inherits Rectangle {
+    in property <int> mark;
+    in property <int> tag;
+    in property <length> dot: 8px;
+    property <[color]> marks: [transparent, #4ade80, #fbbf24, #f87171];
+    property <[color]> tags: [transparent, #f87171, #fb923c, #facc15, #4ade80, #60a5fa, #c084fc];
+    width: (root.tag > 0 ? root.dot + 4px : 0px) + (root.mark > 0 ? 14px : 0px);
+    if root.tag > 0: Rectangle { x: 0px; width: root.dot; height: root.dot; border-radius: root.dot / 2; background: root.tags[root.tag]; }
+    if root.mark > 0: Text { x: root.width - 12px; text: root.mark == 1 ? "N" : root.mark == 2 ? "M" : "!"; color: root.marks[root.mark]; font-size: 11px; font-weight: 700; }
 }
 
 component ToolButton inherits Rectangle {
@@ -229,6 +241,17 @@ component FilePane inherits Rectangle {
                                 MenuItem { title: "Compress to ZIP"; activated => { root.command("zip"); } }
                                 MenuItem { title: "Extract ZIP"; enabled: root.zip-selected; activated => { root.command("unzip"); } }
                                 MenuItem { title: "Pin to sidebar"; enabled: root.folder-selected; activated => { root.command("pin"); } }
+                                Menu {
+                                    title: "Color tag";
+                                    MenuItem { title: "Red"; activated => { root.command("tag-1"); } }
+                                    MenuItem { title: "Orange"; activated => { root.command("tag-2"); } }
+                                    MenuItem { title: "Yellow"; activated => { root.command("tag-3"); } }
+                                    MenuItem { title: "Green"; activated => { root.command("tag-4"); } }
+                                    MenuItem { title: "Blue"; activated => { root.command("tag-5"); } }
+                                    MenuItem { title: "Purple"; activated => { root.command("tag-6"); } }
+                                    MenuSeparator { }
+                                    MenuItem { title: "None"; activated => { root.command("tag-0"); } }
+                                }
                                 MenuSeparator { }
                                 MenuItem { title: "Copy path\u{9}Ctrl+Shift+C"; activated => { root.command("copy-path"); } }
                                 MenuItem { title: "Open in VS Code\u{9}Ctrl+E"; activated => { root.command("vscode"); } }
@@ -345,6 +368,7 @@ component FilePane inherits Rectangle {
                                                     if i == root.renaming: RenameBox { name: item.name; stem-length: root.rename-stem; current-id: root.rename-id; done(id, t) => { root.renamed(id, t); } }
                                                     if root.view == 2: Text { text: item.size == "" ? item.modified : item.size; color: #ffffff80; font-size: 11.5px; overflow: elide; }
                                                 }
+                                                if item.mark + item.tag > 0: Dots { mark: item.mark; tag: item.tag; }
                                                 if root.view == 0 && root.show-date: Text { width: root.searching ? root.folder-w : root.date-w; text: item.modified; color: #ffffff90; font-size: 12px; overflow: elide; vertical-alignment: center; }
                                                 if root.view == 0 && root.show-size: Text { width: root.size-w; text: item.size; color: #ffffff90; font-size: 12px; vertical-alignment: center; }
                                             }
@@ -353,6 +377,7 @@ component FilePane inherits Rectangle {
                                                 spacing: 4px;
                                                 Rectangle {
                                                     height: root.icon-size;
+                                                    if item.mark + item.tag > 0: Dots { x: parent.width - self.width; y: 0px; height: 12px; mark: item.mark; tag: item.tag; }
                                                     Image {
                                                         source: item.icon;
                                                         opacity: item.cut ? 0.45 : 1;
@@ -470,6 +495,7 @@ export component Explorer inherits Window {
     in property <string> search-in;
     in property <string> folder;
     in property <string> status;
+    in property <string> branch;
     in property <bool> can-back;
     in property <bool> can-forward;
     in property <bool> can-up;
@@ -496,6 +522,15 @@ export component Explorer inherits Window {
     out property <length> preview-y: 74px;
     out property <length> preview-w: min(root.width - 60px, 900px) - 28px;
     out property <length> preview-h: root.height - 30px - 14px - 40px - 74px;
+
+    in property <bool> report-open;
+    in property <bool> report-duplicates;
+    in property <bool> report-ready;
+    in property <string> report-title;
+    in property <string> report-info;
+    in property <[ReportRow]> report-rows;
+    callback pick-report(int);
+    callback show-reported(int);
 
     in property <bool> map-open;
     in property <string> map-title;
@@ -557,6 +592,7 @@ export component Explorer inherits Window {
     }
     public function focus-search() { search-field.activate(); }
     public function focus-search-end() { search-field.activate-end(); }
+    public function focus-address-end() { address-field.activate-end(); }
     public function focus-address() { address-field.activate(); }
     public function focus-palette() { palette-field.activate(); }
     public function pick-palette(i: int) {
@@ -594,7 +630,7 @@ export component Explorer inherits Window {
     FocusScope {
         capture-key-pressed(e) => {
             if (root.key(e.text, e.modifiers.control, e.modifiers.shift, e.modifiers.alt,
-                root.palette-open ? 6 : root.map-open ? 7 : root.bulk-open ? 4 : root.preview-open ? 5 : left.renaming >= 0 || right.renaming >= 0 ? 3
+                root.palette-open ? 6 : root.map-open ? 7 : root.report-open ? 8 : root.bulk-open ? 4 : root.preview-open ? 5 : left.renaming >= 0 || right.renaming >= 0 ? 3
                 : address-field.focused ? 2 : search-field.focused ? 1 : 0)) {
                 return accept;
             }
@@ -720,7 +756,8 @@ export component Explorer inherits Window {
                                     spacing: 10px;
                                     VerticalLayout {
                                         alignment: center;
-                                        Image { source: place.icon; width: 18px; height: 18px; }
+                                        if place.glyph == "": Image { source: place.icon; width: 18px; height: 18px; }
+                                        if place.glyph != "": Glyph { text: place.glyph; width: 18px; }
                                     }
                                     VerticalLayout {
                                         horizontal-stretch: 1;
@@ -802,7 +839,8 @@ export component Explorer inherits Window {
                     Text { text: "Cancel"; color: #ffffffcc; font-size: 11.5px; }
                     cancel := TouchArea { clicked => { root.command("cancel"); } }
                 }
-                Text { x: 12px; width: parent.width - 90px; overflow: elide; height: 100%; text: root.status; color: #ffffff80; font-size: 11.5px; vertical-alignment: center; }
+                if root.branch != "" && !root.busy: Text { x: parent.width - self.width - 14px; text: "git: " + root.branch; color: #6ee7b7; font-size: 11.5px; vertical-alignment: center; }
+                Text { x: 12px; width: parent.width - 240px; overflow: elide; height: 100%; text: root.status; color: #ffffff80; font-size: 11.5px; vertical-alignment: center; }
             }
         }
 
@@ -880,6 +918,67 @@ export component Explorer inherits Window {
                             seek-touch := TouchArea { clicked => { root.seek(self.mouse-x / self.width); } }
                         }
                         Text { text: root.preview-time; color: #ffffffb0; font-size: 12px; vertical-alignment: center; }
+                    }
+                }
+            }
+        }
+
+        if root.report-open: Overlay {
+            dismissed => { root.command("report-close"); }
+            Rectangle {
+                width: min(parent.width - 60px, 860px);
+                height: parent.height - 60px;
+                border-radius: 10px;
+                border-width: 1px;
+                border-color: #ffffff24;
+                background: #232326;
+                clip: true;
+                TouchArea { }
+                VerticalLayout {
+                    padding: 16px;
+                    spacing: 10px;
+                    Text { text: root.report-title; color: #ffffffeb; font-size: 14px; overflow: elide; }
+                    Rectangle {
+                        vertical-stretch: 1;
+                        border-radius: 6px;
+                        background: #00000030;
+                        clip: true;
+                        ListView {
+                            for row[i] in root.report-rows: Rectangle {
+                                height: row.header ? 32px : 28px;
+                                background: !row.header && row-touch.has-hover ? #ffffff0c : transparent;
+                                row-touch := TouchArea {
+                                    clicked => { root.pick-report(i); }
+                                    double-clicked => { root.show-reported(i); }
+                                }
+                                HorizontalLayout {
+                                    padding-left: row.header ? 12px : 20px;
+                                    padding-right: 14px;
+                                    spacing: 10px;
+                                    if row.can-pick: VerticalLayout {
+                                        alignment: center;
+                                        Rectangle {
+                                            width: 16px;
+                                            height: 16px;
+                                            border-radius: 3px;
+                                            border-width: row.picked ? 0px : 1px;
+                                            border-color: #ffffff60;
+                                            background: row.picked ? #10b981 : transparent;
+                                            if row.picked: Glyph { text: "\u{e73e}"; font-size: 10px; color: #06281c; }
+                                        }
+                                    }
+                                    Text { text: row.title; color: row.header ? #6ee7b7 : #ffffffdd; font-size: row.header ? 12px : 13px; vertical-alignment: center; overflow: elide; horizontal-stretch: row.header ? 1 : 0; max-width: root.width * 0.6; }
+                                    if !row.header: Text { horizontal-stretch: 1; text: row.detail; color: #ffffff70; font-size: 11.5px; overflow: elide; horizontal-alignment: TextHorizontalAlignment.right; vertical-alignment: center; }
+                                }
+                            }
+                        }
+                    }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        Text { horizontal-stretch: 1; text: root.report-info; color: #ffffffa0; font-size: 12px; overflow: elide; vertical-alignment: center; }
+                        if root.report-duplicates: TextButton { text: "Mark all but one"; enabled: root.report-rows.length > 0; clicked => { root.command("report-keep-one"); } }
+                        TextButton { text: "Close"; clicked => { root.command("report-close"); } }
+                        TextButton { text: root.report-duplicates ? "Move to Recycle Bin" : "Copy missing items"; primary: true; enabled: root.report-ready; clicked => { root.command("report-apply"); } }
                     }
                 }
             }

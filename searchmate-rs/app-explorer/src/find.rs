@@ -107,7 +107,7 @@ impl Pane {
         metrics::report("search", format!("{found} hits {ms:.2} ms"));
     }
 
-    fn show_results(&self, items: Vec<Item>) {
+    pub fn show_results(&self, items: Vec<Item>) {
         self.ui.set_message(if items.is_empty() { "No matches" } else { "" }.into());
         let any = !items.is_empty();
         self.show_rows(std::rc::Rc::new(items));

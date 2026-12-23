@@ -26,7 +26,7 @@ pub struct Map {
 impl App {
     pub fn open_map(&self) {
         let path = self.pane().path();
-        if searchmate_core::sftp::is_remote(&path) {
+        if crate::remote::is_away(&path) {
             return self.note("The disk space map works only on this computer's drives");
         }
         self.close_map();

@@ -1,7 +1,8 @@
 use crate::pane::{Pane, Reveal};
+use crate::remote::{self, is_away};
 use crate::{App, count, on_ui_thread, with_app};
 use searchmate_core::fileops::{self, Mode, Progress, Report};
-use searchmate_core::{archive, bulk, clipboard, glass, metrics, shell};
+use searchmate_core::{actions, archive, bulk, clipboard, glass, metrics, shell};
 use slint::winit_030::WinitWindowAccessor;
 use slint::{ComponentHandle, Timer};
 use std::cell::{Cell, RefCell};
@@ -19,8 +20,34 @@ pub enum Job {
     MoveBack(Vec<(PathBuf, PathBuf)>),
     Recycle(Vec<PathBuf>),
     Rename { pairs: Vec<(PathBuf, PathBuf)>, back: bool },
+    Fill { pairs: Vec<(PathBuf, PathBuf)>, mode: Mode },
     Zip(Vec<PathBuf>),
     Unzip(PathBuf),
+    /// Copies a file from a phone or a server to this computer, then opens the copy.
+    Fetch(PathBuf),
+}
+
+impl Job {
+    fn settled(self) -> Job {
+        match self {
+            Job::Paste { sources, dest, mode } => {
+                let mode = remote::mode(&sources, &dest, mode);
+                Job::Paste { sources, dest, mode }
+            }
+            job => job,
+        }
+    }
+
+    fn works_only_here(&self) -> Option<&'static str> {
+        let away = |pairs: &[(PathBuf, PathBuf)]| pairs.iter().any(|(a, b)| is_away(a) || is_away(b));
+        match self {
+            Job::Recycle(paths) if paths.iter().any(|p| is_away(p)) => Some("Deleting is off for phones and servers, because they have no Recycle Bin"),
+            Job::Zip(paths) if paths.iter().any(|p| is_away(p)) => Some("Copy it to this computer first"),
+            Job::Unzip(path) if is_away(path) => Some("Copy it to this computer first"),
+            Job::Rename { pairs, .. } | Job::MoveBack(pairs) | Job::Fill { pairs, .. } if away(pairs) => Some("Rename one item at a time on a server"),
+            _ => None,
+        }
+    }
 }
 
 enum Undo {
@@ -139,6 +166,10 @@ impl App {
     }
 
     pub fn start(&self, job: Job) {
+        if let Some(why) = job.works_only_here() {
+            return self.note(why);
+        }
+        let job = job.settled();
         if self.busy() {
             return self.files.waiting.borrow_mut().push_back(job);
         }
@@ -156,6 +187,7 @@ impl App {
 
     /// Blocks the window until the job is done.
     pub fn run_now(&self, job: Job) {
+        let job = job.settled();
         let report = run(&job, self.window_handle(), &Progress::default());
         self.show_result(job, report);
     }
@@ -201,9 +233,9 @@ impl App {
         let done = count(report.finished.len(), "item");
         let pairs = report.finished.clone();
         let made: Vec<PathBuf> = pairs.iter().map(|p| p.1.clone()).collect();
-        let (said, undo) = match job {
+        let (said, undo) = match &job {
             Job::Paste { mode: Mode::Move, .. } => (format!("Moved {done}"), Some(Undo::Move(pairs))),
-            Job::Paste { mode: Mode::Copy, .. } => (format!("Copied {done}"), Some(Undo::Create(made.clone()))),
+            Job::Paste { mode: Mode::Copy, .. } | Job::Fill { .. } => (format!("Copied {done}"), Some(Undo::Create(made.clone()))),
             Job::Rename { back: false, .. } => (format!("Renamed {done}"), Some(Undo::Rename(pairs))),
             Job::Rename { back: true, .. } => (format!("Renamed {done} back"), None),
             Job::Zip(_) => (made.first().map(|p| format!("Made {}", name_of(p))).unwrap_or_default(), Some(Undo::Create(made.clone()))),
@@ -211,9 +243,19 @@ impl App {
                 (made.first().map(|p| format!("Extracted to {}", name_of(p))).unwrap_or_default(), Some(Undo::Create(made.clone())))
             }
             Job::MoveBack(_) => (format!("Moved {done} back"), None),
+            Job::Fetch(_) => {
+                if let Some(copy) = made.first() {
+                    actions::open(&copy.to_string_lossy());
+                }
+                let said = made.first().map(|p| format!("Opened a copy of {}. Changes to it don't go back.", name_of(p)));
+                (said.unwrap_or_default(), None)
+            }
             Job::Recycle(_) => (format!("Moved {done} to the Recycle Bin"), None),
         };
-        if let Some(undo) = undo.filter(|_| !made.is_empty()) {
+        if matches!(job, Job::Paste { mode: Mode::Move, .. } | Job::Rename { .. } | Job::MoveBack(_)) {
+            self.tags_follow(&report.finished);
+        }
+        if let Some(undo) = undo.filter(|_| !made.is_empty() && !made.iter().any(|p| is_away(p))) {
             self.remember(undo);
         }
         let said = match report.failed.first() {
@@ -240,12 +282,14 @@ impl App {
     pub fn new_folder(&self) {
         let (dir, side) = (self.pane().path(), self.pane().side);
         std::thread::spawn(move || {
-            let result = fileops::new_folder(&dir);
+            let result = if is_away(&dir) { remote::new_folder(&dir) } else { fileops::new_folder(&dir) };
             on_ui_thread(move |app| {
                 let pane = &app.panes[side];
                 match result {
                     Ok(path) => {
-                        app.remember(Undo::Create(vec![path.clone()]));
+                        if !is_away(&path) {
+                            app.remember(Undo::Create(vec![path.clone()]));
+                        }
                         if pane.path() == dir {
                             pane.after_change(Reveal::Rename(name_of(&path)), "");
                         }
@@ -259,7 +303,12 @@ impl App {
 
 fn run(job: &Job, owner: isize, progress: &Progress) -> Report {
     match job {
+        Job::Paste { sources, dest, mode } if is_away(dest) || sources.iter().any(|s| is_away(s)) => {
+            remote::paste(sources, dest, *mode, owner, progress)
+        }
+        Job::Fetch(source) => remote::fetch(source, owner, progress),
         Job::Paste { sources, dest, mode } => fileops::paste(sources, dest, *mode, owner, progress),
+        Job::Fill { pairs, mode } => fileops::transfer(pairs.clone(), *mode, owner, progress),
         Job::MoveBack(pairs) => fileops::transfer(pairs.clone(), Mode::Move, owner, progress),
         Job::Recycle(paths) => fileops::recycle(paths, owner),
         Job::Rename { pairs, .. } => bulk::rename_all(pairs),
@@ -316,12 +365,15 @@ impl Pane {
         }
         std::thread::spawn(move || {
             let to = from.with_file_name(&name);
-            let result = fileops::rename(&from, &to);
+            let result = if is_away(&from) { remote::rename(&from, &to) } else { fileops::rename(&from, &to) };
             on_ui_thread(move |app| {
                 let pane = &app.panes[side];
                 match result {
                     Ok(()) => {
-                        app.remember(Undo::Move(vec![(from, to)]));
+                        app.tags_follow(&[(from.clone(), to.clone())]);
+                        if !is_away(&from) {
+                            app.remember(Undo::Move(vec![(from, to)]));
+                        }
                         pane.after_change(Reveal::Names(vec![name.clone()]), &format!("Renamed to {name}"));
                     }
                     Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => pane.note(format!("{name} already exists here")),

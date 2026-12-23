@@ -62,6 +62,10 @@ impl App {
         *self.player.borrow_mut() = None;
         self.ui.set_preview_media(false);
         self.ui.set_preview_title(crate::tab::title(&path).into());
+        if crate::remote::is_away(&path) {
+            self.clear_preview();
+            return self.ui.set_preview_info("Open the file to see it. Previews work only for files on this computer.".into());
+        }
         std::thread::spawn(move || {
             shell::init_thread();
             let info = describe(&path);
