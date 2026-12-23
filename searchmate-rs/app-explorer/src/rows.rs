@@ -234,7 +234,7 @@ impl Model for Rows {
         Some(Row {
             name: item.name.as_str().into(),
             icon: self.icon(row, item),
-            modified: match &item.folder {
+            modified: match item.note.as_ref().or(item.folder.as_ref()) {
                 Some(folder) => folder.as_str().into(),
                 None => shell::format_time(item.modified).into(),
             },

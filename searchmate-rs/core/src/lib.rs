@@ -36,7 +36,7 @@ pub mod winmenu;
 pub const NAME: &str = "SearchMate";
 
 pub use index::{Entry, Index, IndexHandle};
-pub use search::{score as score_name, search, Hit};
+pub use search::{score as score_name, search, search_where, Hit};
 
 pub fn file_badge(name: &str, is_dir: bool) -> (&'static str, [u8; 3]) {
     if is_dir {

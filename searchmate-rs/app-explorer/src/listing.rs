@@ -14,6 +14,8 @@ pub struct Item {
     pub size: u64,
     pub modified: u64,
     pub folder: Option<String>,
+    /// Shown in place of the folder, for example the line where a text was found.
+    pub note: Option<String>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -38,6 +40,7 @@ pub fn read(dir: &Path, show_hidden: bool) -> io::Result<Vec<Item>> {
             size: if attributes & DIRECTORY != 0 { 0 } else { meta.file_size() },
             modified: meta.last_write_time(),
             folder: None,
+            note: None,
         });
     }
     Ok(items)
@@ -102,7 +105,7 @@ mod tests {
     use super::*;
 
     fn item(name: &str, is_dir: bool, size: u64) -> Item {
-        Item { name: name.into(), is_dir, size, modified: 0, folder: None }
+        Item { name: name.into(), is_dir, size, modified: 0, folder: None, note: None }
     }
 
     fn names(items: &[Item]) -> Vec<&str> {

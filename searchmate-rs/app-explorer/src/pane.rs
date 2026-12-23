@@ -5,7 +5,8 @@ use crate::tab::{self, Tab};
 use crate::{Explorer, TabItem, app, count, on_ui_thread};
 use searchmate_core::index::Filter;
 use searchmate_core::watch::Watch;
-use searchmate_core::{Index, actions, metrics, search, shell, sizes};
+use searchmate_core::query::Query;
+use searchmate_core::{Index, actions, metrics, shell, sizes};
 use slint::{ComponentHandle, ModelRc, Timer, VecModel};
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
@@ -15,7 +16,6 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::time::{Duration, Instant};
 
-const MAX_RESULTS: usize = 500;
 const MAX_OPEN: usize = 15;
 const ICON_THREADS: usize = 3;
 const THUMBNAIL_SIZES: [f32; 6] = [0.0, 0.0, 44.0, 64.0, 128.0, 256.0];
@@ -51,13 +51,14 @@ pub struct Pane {
     /// The folder changed at a moment when the list had to stay still.
     stale: Cell<bool>,
     index_cancel: RefCell<Option<Arc<AtomicBool>>>,
+    pub search_cancel: RefCell<Option<Arc<AtomicBool>>>,
     type_ahead: RefCell<(String, Option<Instant>)>,
     reveal_on_wake: RefCell<Reveal>,
     anchor: Cell<usize>,
     /// Where the cursor was before its row went away, so the arrow keys carry on from there.
     last_row: Cell<usize>,
     /// Off after a delete or refresh: picking a new row then could aim the next Delete at it.
-    pick_first_hit: Cell<bool>,
+    pub pick_first_hit: Cell<bool>,
     watch: RefCell<Option<(PathBuf, Watch)>>,
     sizes: RefCell<HashMap<String, u64>>,
     sizes_cancel: RefCell<Option<Arc<AtomicBool>>>,
@@ -102,6 +103,7 @@ impl Pane {
             loading: Cell::new(false),
             stale: Cell::new(false),
             index_cancel: RefCell::default(),
+            search_cancel: RefCell::default(),
             type_ahead: RefCell::default(),
             reveal_on_wake: RefCell::new(Reveal::Top),
             anchor: Cell::new(0),
@@ -323,13 +325,13 @@ impl Pane {
         self.measure_folders();
     }
 
-    fn say_after_load(&self) {
+    pub fn say_after_load(&self) {
         if let Some(said) = self.after_load.borrow_mut().take().filter(|s| !s.is_empty()) {
             self.note(said);
         }
     }
 
-    fn show_rows(&self, items: Rc<Vec<Item>>) {
+    pub fn show_rows(&self, items: Rc<Vec<Item>>) {
         self.stop_rename();
         self.shrink_to.set(None);
         if let Some(row) = self.selected() {
@@ -348,6 +350,9 @@ impl Pane {
         self.ui.set_zip_selected(only.is_some_and(|i| !i.is_dir && i.name.to_lowercase().ends_with(".zip")));
         self.ui.set_folder_selected(only.is_some_and(|i| i.is_dir));
         if self.searching() {
+            if let Some(path) = only.filter(|i| i.note.is_some()).and_then(|_| self.rows.path(selected[0])) {
+                self.note(path.to_string_lossy());
+            }
             return;
         }
         let status = if selected.is_empty() {
@@ -604,6 +609,7 @@ impl Pane {
     }
 
     pub fn drop_index(&self) {
+        self.stop_search();
         *self.index.borrow_mut() = None;
         if let Some(cancel) = self.index_cancel.borrow_mut().take() {
             cancel.store(true, Relaxed);
@@ -643,30 +649,7 @@ impl Pane {
             }
             return;
         };
-        let started = Instant::now();
-        let hits = search(&index, &self.query.borrow(), MAX_RESULTS);
-        let took = started.elapsed();
-        let items: Vec<Item> = hits
-            .into_iter()
-            .map(|h| Item {
-                folder: Path::new(&h.path).parent().map(|p| p.to_string_lossy().into_owned()),
-                name: h.name,
-                is_dir: h.is_dir,
-                size: 0,
-                modified: 0,
-            })
-            .collect();
-        let shown = if items.len() == MAX_RESULTS { format!("First {MAX_RESULTS} results") } else { count(items.len(), "result") };
-        self.note(format!("{shown} in {}, {:.1} ms", count(index.entries.len(), "file"), took.as_secs_f64() * 1000.0));
-        self.ui.set_message(if items.is_empty() { "No matches" } else { "" }.into());
-        metrics::report("search", format!("{} hits {:.2} ms", items.len(), took.as_secs_f64() * 1000.0));
-        let any = !items.is_empty();
-        self.show_rows(Rc::new(items));
-        if any && self.pick_first_hit.get() {
-            self.select(0);
-        }
-        self.selection_changed();
-        self.say_after_load();
+        self.search_index(index, Query::parse(&self.query.borrow()));
     }
 
     fn start_index(&self) {

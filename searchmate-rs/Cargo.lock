@@ -4861,6 +4861,7 @@ dependencies = [
  "dirs",
  "embed-resource",
  "i-slint-backend-testing",
+ "rayon",
  "searchmate-core",
  "slint",
  "slint-build",

@@ -4,6 +4,8 @@ mod bulk_panel;
 mod drives;
 mod drop;
 mod files;
+mod find;
+mod highlight;
 mod listing;
 mod palette;
 mod pane;
@@ -11,10 +13,11 @@ mod pane_ui;
 mod preview;
 mod rows;
 mod settings;
+mod space_map;
 mod tab;
 
 use pane::{Pane, Reveal, Step};
-use searchmate_core::{actions, dragdrop, drive, glass, icon::Rgba, idle, metrics, shell, single, system, winmenu};
+use searchmate_core::{actions, inside, dragdrop, drive, glass, icon::Rgba, idle, metrics, shell, single, system, winmenu};
 use settings::Settings;
 use slint::platform::Key;
 use slint::winit_030::{EventResult, WinitWindowAccessor, winit::event::{MouseScrollDelta, WindowEvent}};
@@ -62,6 +65,8 @@ struct App {
     preview_id: Cell<u64>,
     bulk: RefCell<Vec<(PathBuf, bool)>>,
     palette: RefCell<Vec<palette::Choice>>,
+    player: RefCell<Option<searchmate_core::play::Player>>,
+    map: space_map::Map,
     recent: RefCell<Vec<PathBuf>>,
     dragging: Cell<bool>,
     idle_id: Cell<u64>,
@@ -217,8 +222,16 @@ impl App {
             "zip" => self.zip(),
             "unzip" => self.unzip(),
             "pin" => self.pin(),
+            "play" => self.play_or_pause(),
+            "next-page" => self.turn_page(1),
+            "previous-page" => self.turn_page(-1),
+            "map" => self.open_map(),
+            "map-up" => self.map_up(),
+            "map-list" => self.map_to_list(),
+            "map-close" => self.close_map(),
             "palette" => self.open_palette(),
             "palette-close" => self.close_palette(),
+            "search-inside" => pane.search_inside(),
             "hidden" => pane.toggle_hidden(),
             "main-explorer" => self.toggle_main_explorer(),
             "terminal" | "vscode" => {
@@ -256,7 +269,7 @@ impl App {
         }
     }
 
-    /// `field` says what has the keyboard: 0 the list, 1 search, 2 address, 3 a rename box, 4 bulk rename, 5 preview, 6 the command palette.
+    /// `field` says what has the keyboard: 0 the list, 1 search, 2 address, 3 a rename box, 4 bulk rename, 5 preview, 6 the command palette, 7 the disk space map.
     fn key(&self, text: &str, ctrl: bool, shift: bool, alt: bool, field: i32) -> bool {
         let is = |k: Key| text == SharedString::from(k).as_str();
         let pane = self.pane();
@@ -273,6 +286,14 @@ impl App {
                 _ if is(Key::UpArrow) => self.move_in_palette(-1),
                 _ if is(Key::Return) => self.run_palette(self.ui.get_palette_selected() as usize),
                 _ => return false,
+            }
+            return true;
+        }
+        if field == 7 {
+            match () {
+                _ if is(Key::Escape) => self.close_map(),
+                _ if is(Key::Backspace) || (alt && is(Key::UpArrow)) => self.map_up(),
+                _ => {}
             }
             return true;
         }
@@ -294,6 +315,10 @@ impl App {
             } else if is(Key::Return) {
                 self.toggle_preview();
                 self.command("open");
+            } else if text == "p" {
+                self.play_or_pause();
+            } else if self.ui.get_preview_pages() > 1 && (is(Key::PageDown) || is(Key::PageUp)) {
+                self.turn_page(if is(Key::PageDown) { 1 } else { -1 });
             } else if let Some(step) = step {
                 pane.move_by_key(step, false);
                 self.show_preview();
@@ -405,6 +430,7 @@ impl App {
             if self.ui.get_preview_open() {
                 self.toggle_preview();
             }
+            self.close_map();
             self.panes.iter().filter(|p| p.visible()).for_each(Pane::sleep);
             self.drop_drives();
         }
@@ -554,6 +580,8 @@ fn build(settings: Settings, folder: Option<PathBuf>) -> Result<Rc<App>, slint::
         drives: Default::default(),
         recent: RefCell::new(settings.recent.clone()),
         palette: RefCell::default(),
+        player: RefCell::default(),
+        map: Default::default(),
         settings: RefCell::new(settings),
         keep_tabs,
         save_id: Cell::new(0),
@@ -598,6 +626,9 @@ fn build(settings: Settings, folder: Option<PathBuf>) -> Result<Rc<App>, slint::
     ui.on_unpin(|i| with_app(|a| a.unpin(i as usize)));
     ui.on_palette_changed(|text| with_app(|a| a.palette_changed(&text)));
     ui.on_palette_run(|i| with_app(|a| a.run_palette(i as usize)));
+    ui.on_seek(|part| with_app(|a| a.seek(part)));
+    ui.on_open_block(|i| with_app(|a| a.open_block(i as usize)));
+    ui.on_map_resized(|| with_app(|a| a.draw_map()));
     ui.on_bulk_changed(|| with_app(|a| a.bulk_changed()));
     ui.on_open_place(|i, in_tab| {
         with_app(|a| {
@@ -625,6 +656,10 @@ fn main() -> Result<(), slint::PlatformError> {
     match &args[..] {
         [arg, id] if arg == drive::HELPER_ARG => {
             let _ = drive::serve(id);
+            return Ok(());
+        }
+        [arg] if arg == inside::ARG => {
+            inside::serve();
             return Ok(());
         }
         [arg, x, y] if arg == winmenu::ARG => {

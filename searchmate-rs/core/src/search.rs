@@ -10,18 +10,21 @@ pub struct Hit {
 }
 
 pub fn search(index: &Index, query: &str, max: usize) -> Vec<Hit> {
+    if query.trim().is_empty() { Vec::new() } else { search_where(index, query, max, |_, _| true) }
+}
+
+/// Only entries that `fits` accepts, by lowercase name and whether it is a folder. An empty query gives all of them.
+pub fn search_where(index: &Index, query: &str, max: usize, fits: impl Fn(&str, bool) -> bool + Sync) -> Vec<Hit> {
     let terms: Vec<String> = query.to_lowercase().split_whitespace().map(str::to_owned).collect();
-    if terms.is_empty() {
-        return Vec::new();
-    }
 
     let mut scored: Vec<(u32, usize)> = index
         .entries
         .par_iter()
         .enumerate()
         .filter_map(|(i, e)| {
-            let s = score(index.lower(e), &terms);
-            (s > 0).then_some((s, i))
+            let name = index.lower(e);
+            let s = if terms.is_empty() { 1 } else { score(name, &terms) };
+            (s > 0 && fits(name, e.is_dir)).then_some((s, i))
         })
         .collect();
 

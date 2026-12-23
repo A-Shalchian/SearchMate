@@ -369,6 +369,23 @@ fn browse_tabs_search_and_sleep() {
         press(&a, &[], Key::Escape);
 
 
+        a.pane().go_to(&r.to_string_lossy());
+        until("root for filters", || names(&a) == ["alpha", "beta", "new.txt", "notes.txt"]).await;
+        std::fs::write(r.join("alpha").join("big.txt"), format!("{}\nThe Secret line", "x".repeat(3000))).unwrap();
+        a.pane().query_changed("type:exe");
+        until("type filter", || names(&a) == ["report.exe"]).await;
+        a.pane().query_changed("size:>2k type:file");
+        until("size filter", || names(&a) == ["big.txt"]).await;
+        a.pane().query_changed("text:\"secret line\"");
+        until("text inside files", || names(&a) == ["big.txt"]).await;
+        assert_eq!(a.pane().rows.items()[0].note.as_deref(), Some("2: The Secret line"));
+        until("the full path is shown", || a.ui.get_status().ends_with("alpha\\big.txt")).await;
+        a.pane().query_changed("text:");
+        until("half a filter finds nothing", || names(&a).is_empty()).await;
+        std::fs::remove_file(r.join("alpha").join("big.txt")).unwrap();
+        press(&a, &[], Key::Escape);
+        until("filters cleared", || names(&a).len() == 4).await;
+
         press(&a, &[Key::Control], "k");
         assert!(a.ui.get_palette_open() && a.ui.get_palette_items().row_count() > 20);
         for c in ["a", "l", "p", "h", "a"] {
