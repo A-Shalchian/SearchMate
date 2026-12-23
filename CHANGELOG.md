@@ -1,0 +1,58 @@
+# Changelog
+
+## 2.0.0-beta.1 (December 2026)
+
+SearchMate is rewritten in Rust, and it now comes with its own file explorer.
+This is a test version. The settings window, themes and file preview of version 1.4 are not in the new search window yet.
+
+### Search window
+
+- It opens with the same hotkey as before and reads your old search folders.
+- The installer is 11 MB. It was 89 MB.
+- You can start it with Windows from the tray menu.
+- It looks for updates once a day and installs one only after you click.
+
+### File explorer
+
+- Tabs, two panes, six view sizes, and undo.
+- You can make it the main one. Win+E and folders from other apps then open in it. You can switch back at any time.
+
+![The file explorer](assets/changelog/home.png)
+
+**Command palette.** Press Ctrl+K and type a command or a folder name.
+
+![Command palette](assets/changelog/palette.png)
+
+**Search filters.** Type `type:pdf`, `size:>10mb` or `date:week` in the search box.
+
+![Search filters](assets/changelog/filters.png)
+
+**Search inside files.** Type `text:invoice` to look inside code, notes, PDFs and Office files.
+
+![Search inside files](assets/changelog/inside-files.png)
+
+**Preview.** Press Space to see PDF pages, play a video, or read code in color.
+
+![Code preview](assets/changelog/code.png)
+![PDF preview](assets/changelog/pdf.png)
+![Video preview](assets/changelog/video.png)
+
+**Disk space map.** See what fills a folder. Click a block to go into it.
+
+![Disk space map](assets/changelog/space-map.png)
+
+**Duplicate finder.** It lists files with the same contents. You pick which ones go to the Recycle Bin, and one copy always stays.
+
+![Duplicate finder](assets/changelog/duplicates.png)
+
+**Folder compare.** Open two panes and compare them. You can copy the missing files across. Files that exist on both sides are never replaced.
+
+![Folder compare](assets/changelog/compare.png)
+
+**Git marks and color tags.** New and changed files get a letter, and the branch name is at the bottom. Right-click a file to give it a color. Type `tag:red` to find it again.
+
+![Git marks and color tags](assets/changelog/git-and-tags.png)
+
+**Terminal and VS Code.** Ctrl+` opens a terminal in the folder. Ctrl+E opens VS Code.
+
+**Phones and servers.** A phone on a USB cable shows up in the sidebar. For a server, type `sftp://user@host` in the address bar. It signs in with your SSH key. Passwords do not work yet. Deleting is off for both.

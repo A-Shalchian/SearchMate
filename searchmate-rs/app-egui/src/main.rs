@@ -71,6 +71,13 @@ impl App {
                 TrayCommand::Open => o.store(true, Ordering::Release),
                 TrayCommand::RebuildIndex => r.store(true, Ordering::Release),
                 TrayCommand::Quit => std::process::exit(0),
+                TrayCommand::OpenExplorer => {
+                    if let Some(exe) = searchmate_core::system::explorer_exe() {
+                        let _ = std::process::Command::new(exe).spawn();
+                    }
+                }
+                // Only the Slint app has these settings.
+                TrayCommand::Startup | TrayCommand::MainExplorer | TrayCommand::Update => {}
             }
             c.request_repaint();
         })

@@ -14,6 +14,20 @@ A fast, lightweight file search app for Windows. Find files instantly with a glo
 - **Customizable** - Configure search paths, themes, opacity, and more
 - **Portable Option** - Single .exe, no installation required
 
+## Version 2 (beta)
+
+Version 2 is written in Rust and adds a file explorer. The code is in [searchmate-rs](searchmate-rs), and the [changelog](CHANGELOG.md) shows what is new.
+
+To build it, install Rust and run this in `searchmate-rs`:
+
+```bash
+cargo build --release
+```
+
+`packaging/build.sh` makes the installer. Run `npm install` in the main folder first.
+
+The rest of this page is about version 1.4.
+
 ## Download
 
 Download the latest version from [Releases](../../releases):
