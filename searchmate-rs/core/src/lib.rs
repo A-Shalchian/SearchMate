@@ -13,6 +13,7 @@ pub mod glass;
 pub mod handover;
 pub mod hotkey;
 pub mod icon;
+pub mod inbox;
 pub mod idle;
 pub mod index;
 pub mod inside;

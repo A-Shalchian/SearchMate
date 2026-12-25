@@ -309,9 +309,7 @@ fn main() -> Result<(), slint::PlatformError> {
             TrayCommand::Open => show(&ui),
             TrayCommand::RebuildIndex => start_indexing(&idx, ui.as_weak()),
             TrayCommand::OpenExplorer => {
-                if let Some(exe) = system::explorer_exe() {
-                    let _ = std::process::Command::new(exe).spawn();
-                }
+                let _ = system::open_explorer(None);
             }
             TrayCommand::Startup => toggle_startup(),
             TrayCommand::MainExplorer => toggle_main_explorer(),
@@ -324,8 +322,10 @@ fn main() -> Result<(), slint::PlatformError> {
     .map_err(|e| eprintln!("tray icon not created: {e}"))
     .ok();
     TRAY.set(tray);
-    win_e::listen(|| drop(slint::invoke_from_event_loop(show_tray_state)));
-    handover::listen();
+    if !single::is_test_copy() {
+        win_e::listen(|| drop(slint::invoke_from_event_loop(show_tray_state)));
+        handover::listen();
+    }
     show_tray_state();
     check_for_updates();
     let updates = slint::Timer::default();

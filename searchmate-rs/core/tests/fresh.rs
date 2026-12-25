@@ -11,10 +11,10 @@ fn a_new_file_is_found_after_the_index_says_it_is_outdated() {
     unsafe { std::env::set_var("SEARCHMATE_ROOTS", &root) };
     let index = IndexHandle::default();
     let (outdated, told) = channel();
-    index.on_outdated(move || drop(outdated.send(())));
+    index.on_outdated(move || outdated.send(()).unwrap());
     let build = || {
         let (send, done) = channel();
-        index.build_in_background(move |_| drop(send.send(())));
+        index.build_in_background(move |_| send.send(()).unwrap());
         done.recv_timeout(LONG).unwrap();
     };
     build();

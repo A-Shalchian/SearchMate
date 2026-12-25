@@ -154,6 +154,17 @@ fn browse_tabs_search_and_sleep() {
         press(&a, &[Key::Control], "w");
         until("tab closed", || a.pane().tabs.borrow().len() == 1 && names(&a).len() == 3).await;
 
+        a.arrive(Ask::Folder(r.join("alpha")));
+        until("a folder from another app opens in a new tab", || a.pane().tabs.borrow().len() == 2 && names(&a) == ["deep"]).await;
+        a.arrive(Ask::File(r.join("notes.txt")));
+        until("its folder is open already, so that tab shows the file", || picked(&a) == ["notes.txt"]).await;
+        assert_eq!((a.pane().tabs.borrow().len(), a.pane().active.get()), (2, 0));
+        a.arrive(Ask::Folder(r.join("ALPHA")));
+        until("the tab that has the folder is shown", || names(&a) == ["deep"]).await;
+        assert_eq!(a.pane().tabs.borrow().len(), 2);
+        press(&a, &[Key::Control], "w");
+        until("tab closed again", || a.pane().tabs.borrow().len() == 1 && names(&a).len() == 3).await;
+
         click(&a, first_row.0, first_row.1, PointerEventButton::Left);
         click(&a, first_row.0, first_row.1 + 60.0, PointerEventButton::Right);
         assert_eq!(picked(&a), ["notes.txt"], "right-click acts on the row under the pointer");

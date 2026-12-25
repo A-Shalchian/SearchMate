@@ -2,7 +2,6 @@ use crate::{shell::init_thread, system};
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
@@ -13,7 +12,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows::Win32::UI::Shell::{Folder2, IShellFolderViewDual, IShellWindows, IWebBrowser2, ShellWindows};
 use windows::Win32::UI::WindowsAndMessaging::{
-    AllowSetForegroundWindow, CreateWindowExW, EnumWindows, DefWindowProcW, DispatchMessageW, FindWindowW, GetClassNameW,
+    CreateWindowExW, EnumWindows, DefWindowProcW, DispatchMessageW, FindWindowW, GetClassNameW,
     GetMessageW, GetWindowTextLengthW, GetWindowThreadProcessId, RegisterClassW, WNDCLASSW,
     HSHELL_WINDOWCREATED, IsWindowVisible, MSG, PM_REMOVE, PeekMessageW, PostMessageW, RegisterShellHookWindow, RegisterWindowMessageW,
     SW_HIDE, SW_SHOW, SetForegroundWindow, ShowWindow, WINDOW_EX_STYLE, WM_APP, WM_HOTKEY, WS_POPUP,
@@ -135,16 +134,17 @@ fn swap(window: HWND) -> windows::core::Result<()> {
         Place::Start => None,
         Place::Folder(folder) => Some(folder),
     };
-    let Some(exe) = system::explorer_exe() else { return Ok(()) };
+    if system::explorer_exe().is_none() {
+        return Ok(());
+    }
     let _ = unsafe { ShowWindow(window, SW_HIDE) };
     let target = target.map(|folder| selected(&view).unwrap_or(folder));
-    match Command::new(exe).args(target).spawn() {
-        Ok(child) => unsafe {
-            let _ = AllowSetForegroundWindow(child.id());
-            let closed = browser.Quit();
-            bring_to_front(child.id());
+    match system::open_explorer(target.as_deref()) {
+        Ok(process) => {
+            let closed = unsafe { browser.Quit() };
+            bring_to_front(process);
             closed
-        },
+        }
         Err(_) => {
             let _ = unsafe { ShowWindow(window, SW_SHOW) };
             Ok(())

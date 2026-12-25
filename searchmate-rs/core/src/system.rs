@@ -1,8 +1,11 @@
+use crate::inbox::{self, Ask};
 use std::io;
 use std::path::{Path, PathBuf};
 use windows_registry::{CURRENT_USER, Key};
 use windows_sys::Win32::UI::Shell::{SHCNE_ASSOCCHANGED, SHCNF_IDLIST, SHChangeNotify};
+use windows_sys::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow;
 
+const MISSING: &str = "SearchMateExplorer.exe is missing";
 const RUN: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 const NAME: &str = "SearchMate";
 const CLASSES: &str = "Software\\Classes";
@@ -49,7 +52,7 @@ pub fn set_main_explorer(exe: &Path, on: bool) -> io::Result<()> {
 
 /// Win+E needs the search app running on new Windows versions, so turning this on also starts it with Windows.
 pub fn use_as_main_explorer(on: bool) -> io::Result<()> {
-    let exe = explorer_exe().ok_or_else(|| io::Error::other("SearchMateExplorer.exe is missing"))?;
+    let exe = explorer_exe().ok_or_else(|| io::Error::other(MISSING))?;
     set_main_explorer(&exe, on)?;
     if on && let Some(search) = beside(&["SearchMate.exe", "searchmate-slint.exe"]) {
         start_with_windows(&search, true)?;
@@ -104,6 +107,18 @@ fn turn_off(classes: &Key) -> windows_registry::Result<()> {
         }
     }
     Ok(())
+}
+
+/// Opens a folder, or shows a file, in our explorer. A window that is already open gets a new tab.
+/// Gives the process that has the window.
+pub fn open_explorer(path: Option<&Path>) -> io::Result<u32> {
+    if let Some(process) = inbox::send(inbox::EXPLORER, &Ask::from_path(path)) {
+        return Ok(process);
+    }
+    let exe = explorer_exe().ok_or_else(|| io::Error::other(MISSING))?;
+    let process = std::process::Command::new(exe).args(path).spawn()?.id();
+    unsafe { AllowSetForegroundWindow(process) };
+    Ok(process)
 }
 
 /// The file explorer that is installed next to this program.

@@ -9,7 +9,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 use windows_sys::Win32::Foundation::{HANDLE, LPARAM, LRESULT, WAIT_FAILED, WPARAM};
 use windows_sys::Win32::System::Threading::{CreateEventW, INFINITE, SetEvent};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    AllowSetForegroundWindow, CallNextHookEx, HC_ACTION, HHOOK, KBDLLHOOKSTRUCT, LLKHF_UP, MSG, MsgWaitForMultipleObjects, PM_REMOVE,
+    CallNextHookEx, HC_ACTION, HHOOK, KBDLLHOOKSTRUCT, LLKHF_UP, MSG, MsgWaitForMultipleObjects, PM_REMOVE,
     PeekMessageW, QS_ALLINPUT, SetWindowsHookExW, UnhookWindowsHookEx, WH_KEYBOARD_LL, WM_HOTKEY,
 };
 
@@ -95,11 +95,8 @@ pub fn listen(changed_setting: impl Fn() + Send + 'static) {
 fn run_messages() {
     let mut message: MSG = unsafe { std::mem::zeroed() };
     while unsafe { PeekMessageW(&mut message, null_mut(), 0, 0, PM_REMOVE) } != 0 {
-        if message.message == WM_HOTKEY
-            && let Some(exe) = system::explorer_exe()
-            && let Ok(child) = std::process::Command::new(exe).spawn()
-        {
-            unsafe { AllowSetForegroundWindow(child.id()) };
+        if message.message == WM_HOTKEY {
+            let _ = system::open_explorer(None);
         }
     }
 }

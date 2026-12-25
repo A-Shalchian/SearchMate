@@ -537,6 +537,13 @@ impl Pane {
         }
     }
 
+    pub fn show_tab(&self, i: usize, reveal: Reveal) {
+        let here = i == self.active.replace(i) && !self.searching();
+        if !here || !matches!(reveal, Reveal::Top) {
+            self.open_location(reveal);
+        }
+    }
+
     /// The caller handles closing the last tab.
     pub fn close_tab(&self, i: usize) {
         self.tabs.borrow_mut().remove(i);

@@ -161,8 +161,13 @@ impl App {
             self.note("Closing when the current file work is done. Press Cancel to stop it now.");
         } else {
             self.save_now();
+            *self.inbox.borrow_mut() = None;
             let _ = slint::quit_event_loop();
         }
+    }
+
+    pub fn stay_open(&self) {
+        self.files.quit_when_done.set(false);
     }
 
     pub fn start(&self, job: Job) {

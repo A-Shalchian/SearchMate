@@ -10,8 +10,7 @@ pub fn open(path: &str) {
 
 /// Our own explorer when it is installed, otherwise the one from Windows.
 pub fn show(path: &str) {
-    let ours = crate::system::explorer_exe().is_some_and(|exe| Command::new(exe).arg(path).spawn().is_ok());
-    if !ours {
+    if crate::system::open_explorer(Some(Path::new(path))).is_err() {
         show_in_explorer(path);
     }
 }

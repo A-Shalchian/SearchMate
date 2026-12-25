@@ -4,7 +4,8 @@ use windows_sys::Win32::Graphics::Dwm::{
 };
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    GetSystemMetrics, ICON_BIG, ICON_SMALL, IMAGE_ICON, LR_SHARED, LoadImageW, SM_CXICON, SM_CXSMICON, SendMessageW, WM_SETICON,
+    GetSystemMetrics, ICON_BIG, ICON_SMALL, IMAGE_ICON, IsIconic, LR_SHARED, LoadImageW, SM_CXICON, SM_CXSMICON, SW_RESTORE,
+    SendMessageW, SetForegroundWindow, ShowWindow, WM_SETICON,
 };
 
 /// Applies Windows 11 acrylic blur, DWM rounded corners and a DWM border. The UI must not
@@ -68,6 +69,15 @@ pub fn sharp_icon(window: &impl HasWindowHandle) {
                 SendMessageW(hwnd(window) as _, WM_SETICON, kind as usize, icon as isize);
             }
         }
+    }
+}
+
+pub fn bring_forward(window: isize) {
+    unsafe {
+        if IsIconic(window as _) != 0 {
+            ShowWindow(window as _, SW_RESTORE);
+        }
+        SetForegroundWindow(window as _);
     }
 }
 

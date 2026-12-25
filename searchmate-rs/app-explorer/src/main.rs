@@ -22,7 +22,8 @@ mod space_map;
 mod tab;
 
 use pane::{Pane, Reveal, Step};
-use searchmate_core::{actions, inside, dragdrop, drive, glass, icon::Rgba, idle, metrics, shell, single, system, winmenu};
+use searchmate_core::inbox::{self, Ask, Inbox, Start};
+use searchmate_core::{actions, inside, dragdrop, drive, glass, icon::Rgba, idle, metrics, shell, system, winmenu};
 use settings::Settings;
 use slint::platform::Key;
 use slint::winit_030::{EventResult, WinitWindowAccessor, winit::event::{MouseScrollDelta, WindowEvent}};
@@ -30,11 +31,12 @@ use slint::{CloseRequestResponse, ComponentHandle, ModelRc, SharedString, Timer,
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tab::Tab;
 
 slint::include_modules!();
 
+const NEW_WINDOW: &str = "--new-window";
 const CLOSE_TIME: Duration = Duration::from_secs(2);
 const MINIMIZED_DELAY: Duration = Duration::from_secs(2);
 const UNFOCUSED_DELAY: Duration = Duration::from_secs(10);
@@ -67,6 +69,8 @@ struct App {
     settings: RefCell<Settings>,
     /// Off when the window was opened for one folder, which should not replace the saved tabs.
     keep_tabs: bool,
+    /// Only the first window has it. Folders opened from other apps arrive here.
+    inbox: RefCell<Option<Inbox>>,
     save_id: Cell<u64>,
     preview_id: Cell<u64>,
     bulk: RefCell<Vec<(PathBuf, bool)>>,
@@ -137,6 +141,55 @@ impl App {
         self.panes[1].active.set(0);
     }
 
+    /// Another app, Win+E or the search bar asks for a folder while this window is open.
+    fn arrive(&self, ask: Ask) {
+        let in_front = self.focused.get() && !self.minimized();
+        self.wake();
+        self.stay_open();
+        if self.ui.get_preview_open() {
+            self.toggle_preview();
+        }
+        if self.ui.get_palette_open() {
+            self.close_palette();
+        }
+        self.close_map();
+        match ask {
+            Ask::Folder(folder) => self.show_tab(folder, Reveal::Top),
+            Ask::File(file) => {
+                if let Some(folder) = file.parent() {
+                    self.show_tab(folder.into(), Reveal::Names(vec![tab::title(&file)]));
+                }
+            }
+            Ask::Nothing if in_front => self.pane().new_tab(dirs::home_dir().unwrap_or_else(|| "C:\\".into())),
+            Ask::Nothing => {}
+        }
+        glass::bring_forward(self.window_handle());
+    }
+
+    /// Goes to the tab that has this folder, or opens a new one.
+    fn show_tab(&self, folder: PathBuf, reveal: Reveal) {
+        let same = |a: &PathBuf| a.to_string_lossy().eq_ignore_ascii_case(&folder.to_string_lossy());
+        let order = [self.pane().side, 1 - self.pane().side];
+        let open = order
+            .into_iter()
+            .filter(|&side| self.panes[side].visible())
+            .find_map(|side| Some((side, self.panes[side].tabs.borrow().iter().position(|t| same(&t.path))?)));
+        match open {
+            Some((side, i)) => self.activate(side).show_tab(i, reveal),
+            None => {
+                self.pane().new_tab(folder);
+                self.pane().load(reveal, false);
+            }
+        }
+    }
+
+    fn new_window(&self, path: PathBuf) {
+        let started = std::env::current_exe().and_then(|exe| std::process::Command::new(exe).arg(NEW_WINDOW).arg(path).spawn());
+        if let Err(e) = started {
+            self.note(format!("Can't open a new window. {e}"));
+        }
+    }
+
     fn choose_view(&self, view: i32) {
         self.pane().set_view(view);
         self.save_soon();
@@ -179,6 +232,9 @@ impl App {
                 settings.tabs[pane.side] = pane.tabs.borrow().iter().map(|t| t.path.clone()).collect();
                 settings.active[pane.side] = pane.active.get();
             }
+        } else {
+            let saved = Settings::load();
+            (settings.split, settings.tabs, settings.active) = (saved.split, saved.tabs, saved.active);
         }
         settings.save();
     }
@@ -209,6 +265,7 @@ impl App {
         }
         match name {
             "new-tab" => pane.new_tab(pane.path()),
+            "new-window" => self.new_window(pane.path()),
             "back" => pane.travel(Tab::go_back),
             "forward" => pane.travel(Tab::go_forward),
             "up" => pane.go_up(),
@@ -370,6 +427,7 @@ impl App {
                 "e" => self.command("vscode"),
                 "`" => self.command("terminal"),
                 "n" if shift => self.command("new-folder"),
+                "n" => self.command("new-window"),
                 "c" if shift => self.command("copy-path"),
                 "a" if field == 0 => self.command("select-all"),
                 "c" if field == 0 => self.command("copy"),
@@ -628,6 +686,7 @@ fn build(settings: Settings, folder: Option<PathBuf>) -> Result<Rc<App>, slint::
         tags,
         settings: RefCell::new(settings),
         keep_tabs,
+        inbox: RefCell::default(),
         save_id: Cell::new(0),
         preview_id: Cell::new(0),
         bulk: RefCell::default(),
@@ -690,7 +749,12 @@ fn build(settings: Settings, folder: Option<PathBuf>) -> Result<Rc<App>, slint::
         let mut busy = false;
         with_app(|a| {
             busy = a.busy();
-            if busy { a.quit() } else { a.save_now() }
+            if busy {
+                a.quit();
+            } else {
+                a.save_now();
+                *a.inbox.borrow_mut() = None;
+            }
         });
         if busy {
             return CloseRequestResponse::KeepWindowShown;
@@ -722,19 +786,40 @@ fn main() -> Result<(), slint::PlatformError> {
         }
         _ => {}
     }
+    let own_window = args.first().is_some_and(|a| a == NEW_WINDOW);
+    let asked = args.get(own_window as usize).map(|a| system::path_from_arg(a)).filter(|p| p.exists());
+    let inbox = match own_window {
+        true => Start::Alone,
+        false => inbox::start(inbox::EXPLORER, &Ask::from_path(asked.as_deref()), |ask| {
+            // The window can still be starting.
+            let started = Instant::now();
+            loop {
+                let ask = ask.clone();
+                let told = slint::invoke_from_event_loop(move || with_app(|app| app.arrive(ask)));
+                if told.is_ok() || started.elapsed() > CLOSE_TIME {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }),
+    };
+    let inbox = match inbox {
+        Start::First(inbox) => Some(inbox),
+        Start::Sent => return Ok(()),
+        Start::Alone => None,
+    };
     if std::env::var_os("SLINT_BACKEND").is_none() {
         slint::BackendSelector::new().backend_name("winit".into()).renderer_name("software".into()).select()?;
     }
-    let asked = args.first().map(|a| system::path_from_arg(a)).filter(|p| p.exists());
     let file = asked.as_ref().filter(|p| p.is_file()).cloned();
     let folder = match &file {
         Some(file) => file.parent().map(Into::into),
         None => asked,
     };
-    // A second window with the same tabs would fight the first one over what to save.
-    let folder = if folder.is_none() && !single::claim("SearchMate.Tabs") { dirs::home_dir() } else { folder };
+    let folder = if inbox.is_none() { folder.or_else(dirs::home_dir) } else { folder };
 
     let app = build(Settings::load(), folder)?;
+    *app.inbox.borrow_mut() = inbox;
     let styled = Cell::new(false);
     app.ui.window().on_winit_window_event(move |window, event| {
         if !styled.replace(true) {
