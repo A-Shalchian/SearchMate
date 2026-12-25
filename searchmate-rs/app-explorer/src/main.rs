@@ -35,6 +35,7 @@ use tab::Tab;
 
 slint::include_modules!();
 
+const CLOSE_TIME: Duration = Duration::from_secs(2);
 const MINIMIZED_DELAY: Duration = Duration::from_secs(2);
 const UNFOCUSED_DELAY: Duration = Duration::from_secs(10);
 const SAVE_DELAY: Duration = Duration::from_millis(800);
@@ -691,7 +692,15 @@ fn build(settings: Settings, folder: Option<PathBuf>) -> Result<Rc<App>, slint::
             busy = a.busy();
             if busy { a.quit() } else { a.save_now() }
         });
-        if busy { CloseRequestResponse::KeepWindowShown } else { CloseRequestResponse::HideWindow }
+        if busy {
+            return CloseRequestResponse::KeepWindowShown;
+        }
+        // The event loop sometimes misses that its last window closed, which left a hidden process behind.
+        std::thread::spawn(|| {
+            std::thread::sleep(CLOSE_TIME);
+            std::process::exit(0);
+        });
+        CloseRequestResponse::HideWindow
     });
     Ok(app)
 }
