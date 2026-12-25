@@ -1,6 +1,6 @@
 import { Palette } from "std-widgets.slint";
 import { Theme } from "theme.slint";
-import { Glyph, ToolButton, Span, CodeView, LongText, Spoken } from "parts.slint";
+import { Glyph, ToolButton, Span, CodeView, LongText, Spoken, TipLayer } from "parts.slint";
 
 export struct ResultItem {
     name: string,
@@ -277,4 +277,6 @@ export component SearchWindow inherits Window {
             list.content-y = -((selected + 1) * row-h + 2 * list-pad - list.height);
         }
     }
+
+    TipLayer { }
 }

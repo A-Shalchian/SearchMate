@@ -372,6 +372,13 @@ fn browse_tabs_search_and_sleep() {
         a.command("folder-sizes");
         until("folder sizes off", || a.pane().rows.items()[0].size == 0).await;
 
+        let tip = a.ui.global::<Tip>();
+        point(&a, 104.0, 62.0);
+        assert!(!tip.get_shown());
+        until("resting on a button names it", || tip.get_shown() && tip.get_title() == "Up one folder").await;
+        point(&a, 400.0, 500.0);
+        assert!(!tip.get_shown() && tip.get_title().is_empty());
+
         a.pane().select(1);
         a.command("pin");
         until("pinned", || a.places.borrow().contains(&r.join("beta"))).await;

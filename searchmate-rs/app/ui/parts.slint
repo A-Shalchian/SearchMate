@@ -10,6 +10,60 @@ export component Glyph inherits Text {
     vertical-alignment: center;
 }
 
+/// What the mouse rests on, for the note that `TipLayer` shows.
+export global Tip {
+    in-out property <string> title;
+    in-out property <string> detail;
+    in-out property <length> x;
+    in-out property <length> top;
+    in-out property <length> bottom;
+    in-out property <bool> shown;
+    public function rest(title: string, detail: string, x: length, top: length, bottom: length) {
+        root.shown = false;
+        root.title = title;
+        root.detail = detail;
+        root.x = x;
+        root.top = top;
+        root.bottom = bottom;
+    }
+    public function leave(title: string) {
+        if (root.title == title) {
+            root.shown = false;
+            root.title = "";
+        }
+    }
+}
+
+/// Has to be the last thing in a window, so it lies on top.
+export component TipLayer inherits Rectangle {
+    width: 100%;
+    height: 100%;
+    Timer {
+        interval: 450ms;
+        running: Tip.title != "" && !Tip.shown;
+        triggered => { Tip.shown = true; }
+    }
+    if Tip.shown: Rectangle {
+        property <length> below: Tip.bottom + 6px;
+        x: clamp(Tip.x - self.width / 2, 6px, max(6px, parent.width - self.width - 6px));
+        y: self.below + self.height > parent.height - 4px ? max(4px, Tip.top - self.height - 6px) : self.below;
+        width: min(words.preferred-width, 380px);
+        height: words.preferred-height;
+        border-radius: 6px;
+        border-width: 1px;
+        border-color: Theme.ink(0.16);
+        background: Theme.panel;
+        words := VerticalLayout {
+            padding: 9px;
+            padding-top: 6px;
+            padding-bottom: 7px;
+            spacing: 3px;
+            Text { accessible-role: none; text: Tip.title; color: Theme.ink(0.92); font-size: 12 * Theme.px; wrap: word-wrap; }
+            if Tip.detail != "": Text { accessible-role: none; text: Tip.detail; color: Theme.ink(0.56); font-size: 11.5 * Theme.px; wrap: word-wrap; }
+        }
+    }
+}
+
 export component ToolButton inherits Rectangle {
     in property <string> glyph;
     in property <string> label;
@@ -25,7 +79,20 @@ export component ToolButton inherits Rectangle {
     border-radius: 5px;
     background: enabled && touch.has-hover ? Theme.ink(0.09) : transparent;
     Glyph { accessible-role: none; text: root.glyph; font-size: root.glyph-size; opacity: root.enabled ? 1 : 0.3; }
-    touch := TouchArea { enabled: root.enabled; clicked => { root.clicked(); } }
+    touch := TouchArea {
+        enabled: root.enabled;
+        clicked => {
+            Tip.leave(root.label);
+            root.clicked();
+        }
+        changed has-hover => {
+            if (self.has-hover) {
+                Tip.rest(root.label, "", root.absolute-position.x + root.width / 2, root.absolute-position.y, root.absolute-position.y + root.height);
+            } else {
+                Tip.leave(root.label);
+            }
+        }
+    }
 }
 
 export component Field inherits Rectangle {

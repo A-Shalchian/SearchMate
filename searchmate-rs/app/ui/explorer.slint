@@ -1,6 +1,6 @@
 import { ListView, Palette } from "std-widgets.slint";
 import { Theme } from "theme.slint";
-import { Glyph, ToolButton, Field, Overlay, TextButton, Span, CodeView, LongText, Spoken } from "parts.slint";
+import { Glyph, ToolButton, Field, Overlay, TextButton, Span, CodeView, LongText, Spoken, Tip, TipLayer } from "parts.slint";
 
 export struct Row { name: string, icon: image, modified: string, size: string, selected: bool, cut: bool, mark: int, tag: int }
 export struct TabItem { title: string }
@@ -308,6 +308,7 @@ component FilePane inherits Rectangle {
                                                 property <length> from-y;
                                                 double-clicked => { root.open-row(i); }
                                                 pointer-event(e) => {
+                                                    if (e.kind == PointerEventKind.down) { Tip.leave(item.name); }
                                                     if (e.kind == PointerEventKind.down && e.button != PointerEventButton.middle) {
                                                         list-focus.focus();
                                                         self.can-drag = e.button == PointerEventButton.left;
@@ -326,6 +327,13 @@ component FilePane inherits Rectangle {
                                                         root.release-row(i);
                                                     }
                                                     if (e.kind == PointerEventKind.up && e.button == PointerEventButton.middle) { root.open-row-in-tab(i); }
+                                                }
+                                                changed has-hover => {
+                                                    if (self.has-hover && root.view > 0) {
+                                                        Tip.rest(item.name, item.modified + (item.size == "" ? "" : "   " + item.size), self.absolute-position.x + self.width / 2, self.absolute-position.y, self.absolute-position.y + self.height);
+                                                    } else {
+                                                        Tip.leave(item.name);
+                                                    }
                                                 }
                                                 moved => {
                                                     if (self.can-drag && (abs(self.mouse-x - self.from-x) > 6px || abs(self.mouse-y - self.from-y) > 6px)) {
@@ -762,6 +770,13 @@ export component Explorer inherits Window {
                                         }
                                     }
                                     place-touch := TouchArea {
+                                        changed has-hover => {
+                                            if (self.has-hover && place.path != "") {
+                                                Tip.rest(place.path, "", self.absolute-position.x + self.width / 2, self.absolute-position.y, self.absolute-position.y + self.height);
+                                            } else {
+                                                Tip.leave(place.path);
+                                            }
+                                        }
                                         clicked => { root.open-place(i, false); }
                                         pointer-event(e) => {
                                             if (e.kind == PointerEventKind.up && e.button == PointerEventButton.middle) { root.open-place(i, true); }
@@ -1152,4 +1167,6 @@ export component Explorer inherits Window {
             }
         }
     }
+
+    TipLayer { }
 }

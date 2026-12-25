@@ -1,6 +1,6 @@
 import { Palette, ScrollView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
-import { ToolButton, Field, TextButton, KeyButton } from "parts.slint";
+import { ToolButton, Field, TextButton, KeyButton, TipLayer } from "parts.slint";
 
 component Card inherits Rectangle {
     in property <string> title;
@@ -294,4 +294,6 @@ export component SettingsWindow inherits Window {
             }
         }
     }
+
+    TipLayer { }
 }
