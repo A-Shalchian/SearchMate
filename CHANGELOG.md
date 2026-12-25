@@ -25,6 +25,8 @@ SearchMate is rewritten in Rust, and it now comes with its own file explorer.
 
 - Change the hotkey, the folders to search, the text size and the place of the search window.
 - Pick the light theme, the dark theme, or the same as Windows.
+- Pick a color: gray, black, blue, purple, green or rose.
+- Make the whole window see-through, only the top, or nothing.
 - Open windows change as soon as you pick something.
 
 ![Settings](assets/changelog/settings.png)
@@ -38,7 +40,13 @@ SearchMate is rewritten in Rust, and it now comes with its own file explorer.
 - Ctrl+Z also brings back files you moved to the Recycle Bin.
 - It opens ZIP, 7z and RAR files. You pick between a new folder and the folder you are in. Files with a password do not open yet.
 - Downloads shows the latest added first. Each folder remembers its own order.
-- The folders on the left are in groups: pinned, folders, drives and phones. Click a group name to fold it.
+- The folders on the left are in groups: pinned, folders, recent, drives and phones. Click a group name to fold it.
+- Recent lists the last files and folders you opened.
+- The Recycle Bin is pinned on the left. Drop files on it to delete them.
+- Right-click a folder on the left and pick "Change folder" to make it open another place.
+- The right-click menu has bigger rows with icons.
+- Rest the mouse on a button to see its name.
+- The mouse wheel scrolls smoothly.
 - Search in this folder, in the whole drive, or in the same files as the search window.
 - Screen readers read out files, buttons and settings.
 - You can make it the main one. Win+E and folders from other apps then open in it. You can switch back at any time. SearchMate then starts with Windows, because new Windows 11 versions need it running for Win+E.
