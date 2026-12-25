@@ -36,7 +36,9 @@ SearchMate is rewritten in Rust, and it now comes with its own file explorer.
 - Tabs, two panes, and six view sizes.
 - Folders that other apps open become tabs in the window you already have.
 - Ctrl+Z also brings back files you moved to the Recycle Bin.
-- It opens ZIP, 7z and RAR files. Files with a password do not open yet.
+- It opens ZIP, 7z and RAR files. You pick between a new folder and the folder you are in. Files with a password do not open yet.
+- Downloads shows the latest added first. Each folder remembers its own order.
+- The folders on the left are in groups: pinned, folders, drives and phones. Click a group name to fold it.
 - Search in this folder, in the whole drive, or in the same files as the search window.
 - Screen readers read out files, buttons and settings.
 - You can make it the main one. Win+E and folders from other apps then open in it. You can switch back at any time. SearchMate then starts with Windows, because new Windows 11 versions need it running for Win+E.
