@@ -26,7 +26,8 @@ pub enum Job {
     Rename { pairs: Vec<(PathBuf, PathBuf)>, back: bool },
     Fill { pairs: Vec<(PathBuf, PathBuf)>, mode: Mode },
     Zip(Vec<PathBuf>),
-    Unzip(PathBuf),
+    /// `here` puts the files beside the archive instead of in a new folder.
+    Unzip { archive: PathBuf, here: bool },
     /// Copies a file from a phone or a server to this computer, then opens the copy.
     Fetch(PathBuf),
 }
@@ -47,7 +48,7 @@ impl Job {
         match self {
             Job::Recycle(paths) | Job::TakeBack(paths) if paths.iter().any(|p| is_away(p)) => Some("Deleting is off for phones and servers, because they have no Recycle Bin"),
             Job::Zip(paths) if paths.iter().any(|p| is_away(p)) => Some("Copy it to this computer first"),
-            Job::Unzip(path) if is_away(path) => Some("Copy it to this computer first"),
+            Job::Unzip { archive, .. } if is_away(archive) => Some("Copy it to this computer first"),
             Job::Rename { pairs, .. } | Job::MoveBack(pairs) | Job::Fill { pairs, .. } if away(pairs) => Some("Rename one item at a time on a server"),
             _ => None,
         }
@@ -124,10 +125,10 @@ impl App {
         }
     }
 
-    pub fn unzip(&self) {
+    pub fn unzip(&self, here: bool) {
         let paths = self.pane().selected_paths();
         if let [path] = &paths[..] {
-            self.start(Job::Unzip(path.clone()));
+            self.start(Job::Unzip { archive: path.clone(), here });
         }
     }
 
@@ -213,6 +214,9 @@ impl App {
                 if !app.files.quit_when_done.get() {
                     app.note(if total == 0 {
                         "Working…".to_owned()
+                    } else if p.total_files.load(Relaxed) == 0 {
+                        // 7z and RAR files only say how many files they hold at the end.
+                        format!("{} of {}, {} done", shell::format_size(done), shell::format_size(total), count(p.done_files.load(Relaxed) as usize, "file"))
                     } else {
                         format!(
                             "{} of {}, {} of {}",
@@ -250,8 +254,9 @@ impl App {
             Job::Rename { back: false, .. } => (format!("Renamed {done}"), Some(Undo::Rename(pairs))),
             Job::Rename { back: true, .. } => (format!("Renamed {done} back"), None),
             Job::Zip(_) => (made.first().map(|p| format!("Made {}", name_of(p))).unwrap_or_default(), Some(Undo::Create(made.clone()))),
-            Job::Unzip(_) => {
-                (made.first().map(|p| format!("Extracted to {}", name_of(p))).unwrap_or_default(), Some(Undo::Create(made.clone())))
+            Job::Unzip { here: true, .. } => (format!("Extracted {done} here"), Some(Undo::Create(made.clone()))),
+            Job::Unzip { .. } => {
+                (made.first().map(|p| format!("Extracted everything into the folder {}", name_of(p))).unwrap_or_default(), Some(Undo::Create(made.clone())))
             }
             Job::MoveBack(_) => (format!("Moved {done} back"), None),
             Job::Fetch(_) => {
@@ -386,7 +391,8 @@ fn run(job: &Job, owner: isize, progress: &Progress) -> Report {
         Job::Restore(pairs) => fileops::restore(pairs),
         Job::Rename { pairs, .. } => bulk::rename_all(pairs),
         Job::Zip(paths) => archive::compress(paths, progress),
-        Job::Unzip(path) => archive::extract(path, progress),
+        Job::Unzip { archive, here: true } => archive::extract_here(archive, progress),
+        Job::Unzip { archive, here: false } => archive::extract(archive, progress),
     }
 }
 

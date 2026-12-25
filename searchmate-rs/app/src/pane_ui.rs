@@ -99,8 +99,8 @@ impl PaneUi {
         pick!(self, set_left_selection_count, set_right_selection_count, value)
     }
 
-    pub fn set_zip_selected(&self, value: bool) {
-        pick!(self, set_left_zip_selected, set_right_zip_selected, value)
+    pub fn set_zip_folder(&self, value: SharedString) {
+        pick!(self, set_left_zip_folder, set_right_zip_folder, value)
     }
 
     pub fn set_folder_selected(&self, value: bool) {

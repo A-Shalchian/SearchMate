@@ -350,7 +350,7 @@ fn browse_tabs_search_and_sleep() {
 
         a.command("zip");
         until("zip", || picked(&a) == ["new.zip"]).await;
-        assert!(a.ui.get_left_zip_selected());
+        assert!(a.ui.get_left_zip_folder() == "new");
         a.command("unzip");
         until("unzip", || picked(&a) == ["new"]).await;
         assert_eq!(std::fs::read_to_string(r.join("new").join("notes.txt")).unwrap(), "hello");

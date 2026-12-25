@@ -10,7 +10,7 @@ use searchmate_core::index::Filter;
 use searchmate_core::watch::Watch;
 use searchmate_core::query::Query;
 use searchmate_core::tags::Tags;
-use searchmate_core::{Index, actions, metrics, shell, sizes, verbs};
+use searchmate_core::{Index, actions, metrics, shell, sizes, unpack, verbs};
 use slint::{ComponentHandle, ModelRc, Timer, VecModel};
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
@@ -370,7 +370,9 @@ impl Pane {
         self.ui.set_selection_count(selected.len() as i32);
         let items = self.rows.items();
         let only = if let [row] = selected[..] { Some(&items[row]) } else { None };
-        self.ui.set_zip_selected(only.is_some_and(|i| !i.is_dir && searchmate_core::unpack::is_archive(&i.name)));
+        let archive = only.filter(|i| !i.is_dir && unpack::is_archive(&i.name));
+        let folder = archive.and_then(|i| Some(unpack::folder_for(Path::new(&i.name)).file_name()?.to_string_lossy().into_owned()));
+        self.ui.set_zip_folder(folder.map(|name| short(&name, 32)).unwrap_or_default().into());
         self.ui.set_folder_selected(only.is_some_and(|i| i.is_dir));
         let file_here = only.filter(|i| !i.is_dir && !remote::is_away(&self.path()));
         self.ui.set_program_selected(file_here.is_some_and(|i| verbs::is_program(&i.name)));
@@ -890,4 +892,8 @@ pub enum Step {
     PageUp,
     Home,
     End,
+}
+
+fn short(name: &str, most: usize) -> String {
+    if name.chars().count() <= most { name.to_owned() } else { name.chars().take(most - 1).chain(['\u{2026}']).collect() }
 }

@@ -177,7 +177,42 @@ fn pump(from: &mut impl Read, to: &mut impl Write, limit: u64, progress: &Progre
     }
 }
 
-/// Extracts into a new folder named after the zip. Nothing outside that folder is written.
+/// Puts the files straight into the folder the archive is in. Nothing there is replaced.
+pub fn extract_here(archive: &Path, progress: &Progress) -> Report {
+    let mut report = extract(archive, progress);
+    let Some((_, made)) = report.finished.pop() else { return report };
+    let Some(folder) = archive.parent() else { return report };
+    let mut inside: Vec<_> = fs::read_dir(&made).map(|list| list.flatten().map(|e| e.path()).collect()).unwrap_or_default();
+    inside.sort();
+    // An item with the same name as the new folder can't leave it, so the folder steps aside first.
+    let aside = free_name(folder.join(format!("{} (extracting)", made.file_name().unwrap_or_default().to_string_lossy())));
+    if let Err(e) = crate::fileops::rename(&made, &aside) {
+        report.failed.push((made.clone(), e.to_string()));
+        report.finished.push((archive.to_path_buf(), made));
+        return report;
+    }
+    for name in inside.iter().filter_map(|p| p.file_name()) {
+        let (from, to) = (aside.join(name), free_beside(folder.join(name), aside.join(name).is_dir()));
+        match crate::fileops::rename(&from, &to) {
+            Ok(()) => report.finished.push((archive.to_path_buf(), to)),
+            Err(e) => report.failed.push((from, e.to_string())),
+        }
+    }
+    // Only goes away when it is empty, so an item that could not move is still there.
+    let _ = fs::remove_dir(aside);
+    report
+}
+
+fn free_beside(target: PathBuf, is_dir: bool) -> PathBuf {
+    if !exists(&target) {
+        return target;
+    }
+    let name = target.file_name().unwrap_or_default().to_string_lossy().into_owned();
+    let (stem, ending) = crate::bulk::split_name(&name, is_dir);
+    (2..).map(|n| target.with_file_name(format!("{stem} ({n}){ending}"))).find(|p| !exists(p)).expect("the counter never runs out")
+}
+
+/// Extracts into a new folder named after the archive. Nothing outside that folder is written.
 pub fn extract(archive: &Path, progress: &Progress) -> Report {
     let mut report = Report::default();
     let is_zip = archive.extension().is_some_and(|e| e.eq_ignore_ascii_case("zip"));

@@ -92,7 +92,7 @@ component FilePane inherits Rectangle {
     // A box that is closing can still report its text, so each rename has its own id.
     in property <int> rename-id;
     in property <int> selection-count;
-    in property <bool> zip-selected;
+    in property <string> zip-folder;
     in property <bool> folder-selected;
     in property <bool> program-selected;
     in property <bool> picture-selected;
@@ -207,7 +207,8 @@ component FilePane inherits Rectangle {
                                 MenuItem { title: "Move to Recycle Bin\u{9}Del"; activated => { root.command("recycle"); } }
                                 MenuSeparator { }
                                 MenuItem { title: "Compress to ZIP"; activated => { root.command("zip"); } }
-                                if root.zip-selected: MenuItem { title: "Extract"; activated => { root.command("unzip"); } }
+                                if root.zip-folder != "": MenuItem { title: "Extract all into new folder \"" + root.zip-folder + "\""; activated => { root.command("unzip"); } }
+                                if root.zip-folder != "": MenuItem { title: "Extract all here, no new folder"; activated => { root.command("unzip-here"); } }
                                 MenuItem { title: "Create shortcut"; activated => { root.command("shortcut"); } }
                                 if root.folder-selected: MenuItem { title: "Pin to sidebar"; activated => { root.command("pin"); } }
                                 if root.picture-selected: MenuItem { title: "Set as desktop background"; activated => { root.command("wallpaper"); } }
@@ -421,7 +422,7 @@ export component Explorer inherits Window {
     in property <int> left-rename-stem <=> left.rename-stem;
     in property <int> left-rename-id <=> left.rename-id;
     in property <int> left-selection-count <=> left.selection-count;
-    in property <bool> left-zip-selected <=> left.zip-selected;
+    in property <string> left-zip-folder <=> left.zip-folder;
     in property <bool> left-folder-selected <=> left.folder-selected;
     in property <bool> left-program-selected <=> left.program-selected;
     in property <bool> left-picture-selected <=> left.picture-selected;
@@ -440,7 +441,7 @@ export component Explorer inherits Window {
     in property <int> right-rename-stem <=> right.rename-stem;
     in property <int> right-rename-id <=> right.rename-id;
     in property <int> right-selection-count <=> right.selection-count;
-    in property <bool> right-zip-selected <=> right.zip-selected;
+    in property <string> right-zip-folder <=> right.zip-folder;
     in property <bool> right-folder-selected <=> right.folder-selected;
     in property <bool> right-program-selected <=> right.program-selected;
     in property <bool> right-picture-selected <=> right.picture-selected;

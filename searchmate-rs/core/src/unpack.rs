@@ -266,6 +266,14 @@ mod tests {
         fs::write(stream(&archive), "[ZoneTransfer]\r\nZoneId=3").unwrap();
         fs::create_dir(root.join("pack")).unwrap();
 
+        fs::write(root.join("in\\mine.txt"), "mine").unwrap();
+        let report = crate::archive::extract_here(&archive, &Progress::default());
+        assert!(report.failed.is_empty(), "{:?}", report.failed);
+        assert_eq!(report.finished, [(archive.clone(), root.join("in (2)"))]);
+        assert_eq!(fs::read_to_string(root.join("in (2)\\deep\\b.txt")).unwrap(), "two");
+        assert!(root.join("in\\mine.txt").exists() && !root.join("pack (2)").exists());
+        assert_eq!(fs::read_dir(&root).unwrap().count(), 4, "no extra folder is left");
+
         let progress = Progress::default();
         let report = crate::archive::extract(&archive, &progress);
         assert!(report.failed.is_empty(), "{:?}", report.failed);
