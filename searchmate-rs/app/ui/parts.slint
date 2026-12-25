@@ -2,6 +2,7 @@ import { ListView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 
 export component Glyph inherits Text {
+    accessible-role: none;
     font-family: "Segoe Fluent Icons";
     font-size: 14 * Theme.px;
     color: Theme.ink(0.82);
@@ -23,7 +24,7 @@ export component ToolButton inherits Rectangle {
     height: 32px;
     border-radius: 5px;
     background: enabled && touch.has-hover ? Theme.ink(0.09) : transparent;
-    Glyph { text: root.glyph; font-size: root.glyph-size; opacity: root.enabled ? 1 : 0.3; }
+    Glyph { accessible-role: none; text: root.glyph; font-size: root.glyph-size; opacity: root.enabled ? 1 : 0.3; }
     touch := TouchArea { enabled: root.enabled; clicked => { root.clicked(); } }
 }
 
@@ -77,9 +78,30 @@ export component Overlay inherits Rectangle {
     @children
 }
 
+/// Lets Tab reach the button it is in, and Enter or Space press it.
+export component KeyButton inherits Rectangle {
+    callback clicked();
+    width: 100%;
+    height: 100%;
+    border-width: keys.has-focus ? 2px : 0px;
+    border-color: Theme.ink(0.6);
+    keys := FocusScope {
+        focus-on-click: false;
+        key-pressed(e) => {
+            if (e.text == " " || e.text == Key.Return) {
+                root.clicked();
+                return accept;
+            }
+            reject
+        }
+    }
+}
+
 export component TextButton inherits Rectangle {
     in property <string> text;
     in property <bool> primary;
+    /// Whether Tab stops here. The file explorer uses its keys for the list instead.
+    in property <bool> by-keyboard;
     in property <bool> enabled: true;
     callback clicked();
     accessible-role: button;
@@ -94,9 +116,20 @@ export component TextButton inherits Rectangle {
     HorizontalLayout {
         padding-left: 12px;
         padding-right: 12px;
-        Text { text: root.text; color: root.primary ? #06281c : Theme.ink(0.87); horizontal-alignment: center; vertical-alignment: center; }
+        Text { accessible-role: none; text: root.text; color: root.primary ? #06281c : Theme.ink(0.87); horizontal-alignment: center; vertical-alignment: center; }
     }
+    if root.by-keyboard && root.enabled: KeyButton { border-radius: root.border-radius; clicked => { root.clicked(); } }
     touch := TouchArea { enabled: root.enabled; clicked => { root.clicked(); } }
+}
+
+/// Read aloud when the text changes. Nothing is drawn.
+export component Spoken inherits Rectangle {
+    in property <string> text;
+    width: 1px;
+    height: 1px;
+    accessible-role: AccessibleRole.text;
+    accessible-label: root.text;
+    accessible-live-region: polite;
 }
 
 export struct Span { text: string, color: color }

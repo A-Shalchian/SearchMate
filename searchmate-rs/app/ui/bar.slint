@@ -1,6 +1,6 @@
 import { Palette } from "std-widgets.slint";
 import { Theme } from "theme.slint";
-import { Glyph, ToolButton, Span, CodeView, LongText } from "parts.slint";
+import { Glyph, ToolButton, Span, CodeView, LongText, Spoken } from "parts.slint";
 
 export struct ResultItem {
     name: string,
@@ -20,6 +20,12 @@ component ResultRow inherits Rectangle {
     border-radius: 8px;
     background: selected ? Theme.ink(0.11) : touch.has-hover ? Theme.ink(0.05) : transparent;
     animate background { duration: 80ms; }
+    accessible-role: list-item;
+    accessible-label: item.name;
+    accessible-description: item.path;
+    accessible-item-selectable: true;
+    accessible-item-selected: root.selected;
+    accessible-action-default => { root.clicked(); }
 
     touch := TouchArea {
         clicked => { root.clicked(); }
@@ -36,12 +42,13 @@ component ResultRow inherits Rectangle {
                 width: 30 * Theme.px;
                 height: 26 * Theme.px;
                 if item.icon.width > 0: Image { width: 100%; height: 100%; source: item.icon; image-fit: contain; }
-                if item.recent: Glyph { text: "\u{e81c}"; color: Theme.ink(0.5); }
+                if item.recent: Glyph { accessible-role: none; text: "\u{e81c}"; color: Theme.ink(0.5); }
                 if item.icon.width == 0 && !item.recent: Rectangle {
                     height: 20 * Theme.px;
                     border-radius: 5px;
                     background: item.tint.with-alpha(Theme.dark ? 0.14 : 0.25);
                     Text {
+                        accessible-role: none;
                         text: item.badge;
                         color: Theme.dark ? item.tint : item.tint.darker(1.2);
                         font-size: 8.5 * Theme.px;
@@ -55,12 +62,14 @@ component ResultRow inherits Rectangle {
             alignment: center;
             spacing: 0px;
             Text {
+                accessible-role: none;
                 text: item.name;
                 color: Theme.ink(0.92);
                 font-size: 13 * Theme.px;
                 overflow: elide;
             }
             if item.path != "": Text {
+                accessible-role: none;
                 text: item.path;
                 color: Theme.ink(0.42);
                 font-size: 10.5 * Theme.px;
@@ -170,7 +179,9 @@ export component SearchWindow inherits Window {
 
                 Rectangle {
                     horizontal-stretch: 1;
+                    Spoken { text: root.selected >= 0 && root.selected < results.length ? results[root.selected].name : root.query != "" && results.length == 0 ? "No results" : ""; }
                     Text {
+                        accessible-role: none;
                         x: 0;
                         text: "Search files";
                         font-size: 16 * Theme.px;
@@ -180,6 +191,7 @@ export component SearchWindow inherits Window {
                         height: parent.height;
                     }
                     input := TextInput {
+                        accessible-label: "Search files and apps";
                         font-size: 16 * Theme.px;
                         color: Theme.ink(0.92);
                         selection-background-color: Theme.accent.with-alpha(0.45);

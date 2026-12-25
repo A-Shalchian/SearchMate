@@ -1,6 +1,6 @@
 import { Palette, ScrollView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
-import { Glyph, ToolButton, Field, TextButton } from "parts.slint";
+import { ToolButton, Field, TextButton, KeyButton } from "parts.slint";
 
 component Card inherits Rectangle {
     in property <string> title;
@@ -24,8 +24,8 @@ component Line inherits HorizontalLayout {
         horizontal-stretch: 1;
         alignment: center;
         spacing: 2px;
-        Text { text: root.label; color: Theme.ink(0.86); wrap: word-wrap; }
-        if root.note != "": Text { text: root.note; color: Theme.ink(0.55); font-size: 11.5 * Theme.px; wrap: word-wrap; }
+        Text { accessible-role: none; text: root.label; color: Theme.ink(0.86); wrap: word-wrap; }
+        if root.note != "": Text { accessible-live-region: polite; text: root.note; color: Theme.ink(0.55); font-size: 11.5 * Theme.px; wrap: word-wrap; }
     }
     VerticalLayout {
         alignment: center;
@@ -74,7 +74,7 @@ component Choices inherits HorizontalLayout {
     in property <int> chosen;
     callback pick(int);
     spacing: 4px;
-    for name[i] in root.names: TextButton { text: name; primary: i == root.chosen; clicked => { root.pick(i); } }
+    for name[i] in root.names: TextButton { by-keyboard: true; text: name; accessible-checked: i == root.chosen; primary: i == root.chosen; clicked => { root.pick(i); } }
 }
 
 component Entry inherits Rectangle {
@@ -89,7 +89,7 @@ component Entry inherits Rectangle {
         Text { horizontal-stretch: 1; text: root.text; color: Theme.ink(0.86); overflow: elide; vertical-alignment: center; }
         VerticalLayout {
             alignment: center;
-            ToolButton { width: 26px; height: 26px; label: "Remove " + root.text; glyph: "\u{e711}"; glyph-size: 9px; clicked => { root.removed(); } }
+            ToolButton { width: 26px; height: 26px; label: "Remove " + root.text; glyph: "\u{e711}"; glyph-size: 9px; clicked => { root.removed(); } KeyButton { border-radius: 5px; clicked => { root.removed(); } } }
         }
     }
 }
@@ -157,7 +157,7 @@ export component SettingsWindow inherits Window {
                 spacing: 12px;
                 alignment: start;
 
-                if root.problem != "": Text { text: root.problem; color: Theme.bad; wrap: word-wrap; }
+                if root.problem != "": Text { accessible-live-region: assertive; text: root.problem; color: Theme.bad; wrap: word-wrap; }
 
                 Card {
                     title: "Search bar";
@@ -174,7 +174,8 @@ export component SettingsWindow inherits Window {
                             accessible-role: button;
                             accessible-label: "Shortcut, " + root.hotkey + ". Press to change it.";
                             accessible-action-default => { capture.focus(); }
-                            Text { text: capture.has-focus ? "Press keys…" : root.hotkey; color: Theme.ink(0.92); }
+                            KeyButton { border-radius: 5px; clicked => { capture.focus(); } }
+                            Text { accessible-role: none; text: capture.has-focus ? "Press keys…" : root.hotkey; color: Theme.ink(0.92); }
                             capture := FocusScope {
                                 focus-on-tab-navigation: false;
                                 key-pressed(e) => {
@@ -203,9 +204,10 @@ export component SettingsWindow inherits Window {
                                     background: spot == root.position ? Theme.accent : spot-touch.has-hover ? Theme.ink(0.2) : Theme.ink(0.1);
                                     visible: spot != "";
                                     accessible-role: button;
-                                    accessible-label: spot;
+                                    accessible-label: "Place: " + spot;
                                     accessible-checked: spot == root.position;
                                     accessible-action-default => { root.set-position(spot); }
+                                    if spot != "": KeyButton { border-radius: 4px; clicked => { root.set-position(spot); } }
                                     spot-touch := TouchArea { enabled: spot != ""; clicked => { root.set-position(spot); } }
                                 }
                             }
@@ -226,7 +228,7 @@ export component SettingsWindow inherits Window {
                         HorizontalLayout {
                             spacing: 10px;
                             alignment: end;
-                            TextButton { text: "Clear"; enabled: root.recent-count > 0; clicked => { root.clear-recent(); } }
+                            TextButton { by-keyboard: true; text: "Clear"; enabled: root.recent-count > 0; clicked => { root.clear-recent(); } }
                             VerticalLayout {
                                 alignment: center;
                                 Switch { label: "Remember my searches"; on: root.remember; toggled(on) => { root.set-switch("rememberSearches", on); } }
@@ -240,7 +242,7 @@ export component SettingsWindow inherits Window {
                     for folder[i] in root.folders: Entry { text: folder; removed => { root.remove-folder(i); } }
                     HorizontalLayout {
                         alignment: start;
-                        TextButton { text: "Add a folder"; clicked => { root.add-folder(); } }
+                        TextButton { by-keyboard: true; text: "Add a folder"; clicked => { root.add-folder(); } }
                     }
                     Text { text: "Leave out everything named"; color: Theme.ink(0.86); }
                     for name[i] in root.skipped: Entry { text: name; removed => { root.remove-skipped(i); } }
@@ -284,7 +286,7 @@ export component SettingsWindow inherits Window {
                     Line {
                         label: "Version " + root.version;
                         note: root.update-text;
-                        TextButton { text: root.update-button; enabled: !root.update-busy; clicked => { root.update(); } }
+                        TextButton { by-keyboard: true; text: root.update-button; enabled: !root.update-busy; clicked => { root.update(); } }
                     }
                 }
             }
