@@ -1,14 +1,19 @@
 export global Theme {
     in property <bool> dark: true;
     in property <bool> glass: true;
+    // Only the tabs and the address bar let the desktop through.
+    in property <bool> clear-top: false;
+    in property <color> tone: #1c1c1e;
+    in property <color> accent: #10b981;
     in property <float> zoom: 1;
     out property <length> px: 1px * zoom;
-    out property <color> base: dark ? #1c1c1e : #f6f6f8;
-    out property <color> panel: dark ? #232326 : #ffffff;
-    out property <color> field: dark ? #1c1c1e : #ffffff;
+    out property <color> base: tone;
+    out property <color> panel: dark ? tone.mix(#ffffff, 0.96) : #ffffff;
+    out property <color> field: dark ? tone : #ffffff;
     out property <color> good: dark ? #6ee7b7 : #047857;
     out property <color> bad: dark ? #fca5a5 : #b91c1c;
-    out property <color> accent: #10b981;
+    out property <color> back: base.with-alpha(!glass || clear-top ? 1 : dark ? 0.6 : 0.78);
+    out property <color> top: clear-top ? base.with-alpha(dark ? 0.08 : 0.3) : back;
 
     // Text and lines. Dark text needs to be a bit stronger than light text to read as well.
     public pure function ink(strength: float) -> color {

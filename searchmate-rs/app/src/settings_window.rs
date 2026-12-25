@@ -80,6 +80,8 @@ fn connect(ui: &SettingsWindow) {
     });
     ui.on_set_choice(|key, i| match key.as_str() {
         "theme" => save("theme", json!(THEMES[i as usize])),
+        "color" => save("color", json!(config::COLORS[i as usize])),
+        "glass" => save("glass", [json!(false), json!(true), json!("top")][i as usize].clone()),
         _ => save("textSize", json!(TEXT_SIZES[i as usize])),
     });
     ui.on_set_position(|spot| save("position", json!(spot.as_str())));
@@ -153,7 +155,8 @@ fn refresh(ui: &SettingsWindow) {
     ui.set_recent_count(config.recent.len() as i32);
     ui.set_theme(config.theme as i32);
     ui.set_text_size(TEXT_SIZES.iter().position(|&s| s == config.text).unwrap_or(1) as i32);
-    ui.set_glass(config.glass);
+    ui.set_glass(config.glass as i32);
+    ui.set_tone(config.color as i32);
     ui.set_position(config.position.into());
     ui.set_startup(system::starts_with_windows());
     ui.set_main_explorer(system::is_main_explorer());

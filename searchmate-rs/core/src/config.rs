@@ -14,6 +14,17 @@ pub enum Theme {
     Dark,
 }
 
+/// The names in the settings file. The first one is the usual gray.
+pub const COLORS: [&str; 6] = ["gray", "black", "blue", "purple", "green", "rose"];
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Glass {
+    Off,
+    All,
+    /// Clear tabs and address bar, solid below.
+    Top,
+}
+
 /// Lives in the same file, under the same names, as the settings of SearchMate 1.4 and older.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Config {
@@ -24,7 +35,9 @@ pub struct Config {
     pub theme: Theme,
     /// In percent.
     pub text: u32,
-    pub glass: bool,
+    pub glass: Glass,
+    /// A place in `COLORS`.
+    pub color: usize,
     pub only_folders: bool,
     pub remember: bool,
     /// Whether the search bar shows what is in the selected file.
@@ -105,7 +118,12 @@ fn parse(text: &str) -> Config {
             _ => Theme::System,
         },
         text: TEXT_SIZES.into_iter().min_by_key(|&size| (size as i64 - percent).abs()).unwrap_or(100),
-        glass: all["glass"].as_bool().unwrap_or(true),
+        glass: match &all["glass"] {
+            Value::Bool(false) => Glass::Off,
+            Value::String(s) if s == "top" => Glass::Top,
+            _ => Glass::All,
+        },
+        color: COLORS.iter().position(|c| all["color"].as_str() == Some(c)).unwrap_or(0),
         only_folders: all["onlyFolders"].as_bool().unwrap_or(false),
         remember: all["rememberSearches"].as_bool().unwrap_or(true),
         preview: all["preview"].as_bool().unwrap_or(false),
@@ -121,7 +139,9 @@ mod tests {
     fn settings_from_version_1_are_understood() {
         let c = parse(r#"{"searchPaths":["C:\\a",1],"theme":"dark","fontSize":17,"position":"top","hotkey":"Alt+Space"}"#);
         assert_eq!((c.paths, c.theme, c.text), (vec!["C:\\a".into()], Theme::Dark, 100));
-        assert_eq!((&c.position[..], &c.hotkey[..], c.glass, c.remember), ("top", "Alt+Space", true, true));
+        assert_eq!((&c.position[..], &c.hotkey[..], c.glass, c.remember), ("top", "Alt+Space", Glass::All, true));
+        let c = parse(r#"{"glass":"top","color":"blue"}"#);
+        assert_eq!((c.glass, COLORS[c.color], parse(r#"{"glass":false}"#).glass), (Glass::Top, "blue", Glass::Off));
         let c = parse("broken");
         assert_eq!((c.theme, c.text, &c.position[..], &c.hotkey[..]), (Theme::System, 100, "center", DEFAULT_HOTKEY));
         assert_eq!(with_recent(vec!["a b".into(), "x".into()], "X"), ["X", "a b"]);

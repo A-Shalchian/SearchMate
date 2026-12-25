@@ -599,7 +599,8 @@ export component Explorer inherits Window {
     min-height: 380px;
     default-font-size: 13 * Theme.px;
 
-    Rectangle { background: Theme.base.with-alpha(Theme.glass ? (Theme.dark ? 0.6 : 0.78) : 1); }
+    Rectangle { x: 0px; y: 0px; width: 100%; height: 86px; background: Theme.top; }
+    Rectangle { x: 0px; y: 86px; width: 100%; height: root.height - 86px; background: Theme.back; }
 
     init => { Palette.color-scheme = Theme.dark ? ColorScheme.dark : ColorScheme.light; }
     property <bool> dark: Theme.dark;

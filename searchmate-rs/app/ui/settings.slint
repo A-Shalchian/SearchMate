@@ -105,7 +105,8 @@ export component SettingsWindow inherits Window {
     in property <int> recent-count;
     in property <int> theme;
     in property <int> text-size;
-    in property <bool> glass;
+    in property <int> glass;
+    in property <int> tone;
     in property <string> position;
     in property <bool> startup;
     in property <bool> main-explorer;
@@ -142,7 +143,7 @@ export component SettingsWindow inherits Window {
     property <bool> dark: Theme.dark;
     changed dark => { Palette.color-scheme = root.dark ? ColorScheme.dark : ColorScheme.light; }
 
-    Rectangle { background: Theme.base.with-alpha(Theme.glass ? (Theme.dark ? 0.6 : 0.78) : 1); }
+    Rectangle { background: Theme.back; }
 
     keys-of-page := FocusScope {
         focus-on-tab-navigation: false;
@@ -268,8 +269,13 @@ export component SettingsWindow inherits Window {
                         Choices { names: ["Small", "Normal", "Large", "Extra large"]; chosen: root.text-size; pick(i) => { root.set-choice("textSize", i); } }
                     }
                     Line {
-                        label: "See-through windows";
-                        Switch { label: "See-through windows"; on: root.glass; toggled(on) => { root.set-switch("glass", on); } }
+                        label: "Color";
+                        Choices { names: ["Gray", "Black", "Blue", "Purple", "Green", "Rose"]; chosen: root.tone; pick(i) => { root.set-choice("color", i); } }
+                    }
+                    Line {
+                        label: "See-through";
+                        note: "Shows a blurred desktop behind the window";
+                        Choices { names: ["Off", "Whole window", "Only the top"]; chosen: root.glass; pick(i) => { root.set-choice("glass", i); } }
                     }
                 }
 

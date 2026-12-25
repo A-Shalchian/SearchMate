@@ -123,8 +123,9 @@ export component SearchWindow inherits Window {
     height: results.length == 0 ? bar-h : bar-h + 1px + (preview-shown ? most-h : list-h);
 
     Rectangle {
-        background: !Theme.glass ? Theme.base : Theme.dark ? Theme.ink(0.02) : Theme.base.with-alpha(0.7);
+        background: Theme.clear-top ? Theme.top : !Theme.glass ? Theme.base : Theme.dark ? Theme.base.with-alpha(0.25) : Theme.base.with-alpha(0.7);
     }
+    if Theme.clear-top: Rectangle { y: bar-h; height: max(0px, root.height - bar-h); background: Theme.base; }
 
     keys := FocusScope {
         capture-key-pressed(event) => {
