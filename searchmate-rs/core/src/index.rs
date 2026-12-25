@@ -51,11 +51,7 @@ pub fn default_roots() -> Vec<PathBuf> {
     if let Ok(v) = std::env::var("SEARCHMATE_ROOTS") {
         return v.split(';').filter(|s| !s.is_empty()).map(PathBuf::from).collect();
     }
-    [dirs::desktop_dir(), dirs::document_dir(), dirs::download_dir(), dirs::picture_dir(), dirs::video_dir(), dirs::audio_dir()]
-        .into_iter()
-        .flatten()
-        .filter(|p| p.exists())
-        .collect()
+    crate::places::folders().into_iter().map(|(_, path)| path).filter(|p| p.exists()).collect()
 }
 
 fn roots_from(config: &Config) -> Vec<PathBuf> {

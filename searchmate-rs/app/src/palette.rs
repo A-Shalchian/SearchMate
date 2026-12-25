@@ -1,5 +1,5 @@
 use crate::{App, PaletteItem, on_ui_thread, tab};
-use searchmate_core::{score_name, system};
+use searchmate_core::{places, score_name, system};
 use slint::{ModelRc, SharedString, VecModel};
 use std::path::PathBuf;
 
@@ -108,7 +108,7 @@ impl App {
             let here = self.pane().path();
             let inside = self.pane().listing.borrow().iter().filter(|i| i.is_dir).map(|i| here.join(&i.name)).collect::<Vec<_>>();
             let mut seen = std::collections::HashSet::new();
-            let known = self.places.borrow().iter().cloned().chain(self.recent.borrow().iter().cloned()).chain(inside).collect::<Vec<_>>();
+            let known = self.places.borrow().iter().cloned().chain(self.recent.borrow().iter().filter(|p| !places::is_left_over(p)).cloned()).chain(inside).collect::<Vec<_>>();
             for path in known.into_iter().filter(|p| seen.insert(p.clone())) {
                 let name = tab::title(&path);
                 let points = score(&name);

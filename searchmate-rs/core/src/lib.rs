@@ -21,6 +21,7 @@ pub mod inside;
 pub mod metrics;
 pub mod pages;
 pub mod phone;
+pub mod places;
 pub mod play;
 pub mod query;
 pub mod search;
