@@ -740,6 +740,7 @@ fn main() -> Result<(), slint::PlatformError> {
         if !styled.replace(true) {
             glass::apply(&window.window_handle());
             glass::dark_title_bar(&window.window_handle());
+            glass::sharp_icon(&window.window_handle());
             Timer::single_shot(Duration::ZERO, || {
                 metrics::report("first_frame_ms", format!("{:.1}", metrics::ms_since_process_start()));
                 with_app(|a| {

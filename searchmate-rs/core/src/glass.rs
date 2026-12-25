@@ -2,6 +2,10 @@ use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use windows_sys::Win32::Graphics::Dwm::{
     DwmSetWindowAttribute, DWMWA_BORDER_COLOR, DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
 };
+use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    GetSystemMetrics, ICON_BIG, ICON_SMALL, IMAGE_ICON, LR_SHARED, LoadImageW, SM_CXICON, SM_CXSMICON, SendMessageW, WM_SETICON,
+};
 
 /// Applies Windows 11 acrylic blur, DWM rounded corners and a DWM border. The UI must not
 /// draw its own rounded border: DWM clips the window to its own fixed radius, and a second
@@ -45,6 +49,23 @@ pub fn dark_title_bar(window: &impl HasWindowHandle) {
                     &on as *const _ as *const _,
                     std::mem::size_of_val(&on) as u32,
                 );
+            }
+        }
+    }
+}
+
+pub fn small_icon_size() -> u32 {
+    unsafe { GetSystemMetrics(SM_CXSMICON) as u32 }
+}
+
+/// Uses the icons inside the exe, which are drawn for each size. Windows would shrink the window's one big picture badly.
+pub fn sharp_icon(window: &impl HasWindowHandle) {
+    for (kind, size) in [(ICON_SMALL, SM_CXSMICON), (ICON_BIG, SM_CXICON)] {
+        unsafe {
+            let size = GetSystemMetrics(size);
+            let icon = LoadImageW(GetModuleHandleW(std::ptr::null()), 1 as _, IMAGE_ICON, size, size, LR_SHARED);
+            if !icon.is_null() {
+                SendMessageW(hwnd(window) as _, WM_SETICON, kind as usize, icon as isize);
             }
         }
     }

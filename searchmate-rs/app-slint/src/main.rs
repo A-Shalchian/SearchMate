@@ -213,6 +213,7 @@ fn main() -> Result<(), slint::PlatformError> {
     ui.window().on_winit_window_event(move |win, ev| {
         if !glass_applied.replace(true) {
             glass::apply(&win.window_handle());
+            glass::sharp_icon(&win.window_handle());
             win.with_winit_window(|w| {
                 if let Some(m) = w.current_monitor() {
                     let (ms, mp, ws) = (m.size(), m.position(), w.outer_size());
