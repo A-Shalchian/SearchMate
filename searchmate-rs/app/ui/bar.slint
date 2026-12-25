@@ -1,5 +1,6 @@
 import { Palette } from "std-widgets.slint";
 import { Theme } from "theme.slint";
+import { Glyph } from "parts.slint";
 
 export struct ResultItem {
     name: string,
@@ -7,6 +8,7 @@ export struct ResultItem {
     badge: string,
     tint: color,
     icon: image,
+    recent: bool,
 }
 
 component ResultRow inherits Rectangle {
@@ -34,7 +36,8 @@ component ResultRow inherits Rectangle {
                 width: 30 * Theme.px;
                 height: 26 * Theme.px;
                 if item.icon.width > 0: Image { width: 100%; height: 100%; source: item.icon; image-fit: contain; }
-                if item.icon.width == 0: Rectangle {
+                if item.recent: Glyph { text: "\u{e81c}"; color: Theme.ink(0.5); }
+                if item.icon.width == 0 && !item.recent: Rectangle {
                     height: 20 * Theme.px;
                     border-radius: 5px;
                     background: item.tint.with-alpha(Theme.dark ? 0.14 : 0.25);
@@ -57,7 +60,7 @@ component ResultRow inherits Rectangle {
                 font-size: 13 * Theme.px;
                 overflow: elide;
             }
-            Text {
+            if item.path != "": Text {
                 text: item.path;
                 color: Theme.ink(0.42);
                 font-size: 10.5 * Theme.px;
@@ -99,7 +102,7 @@ export component SearchWindow inherits Window {
     height: results.length == 0 ? bar-h : bar-h + 1px + list-h;
 
     Rectangle {
-        background: Theme.glass ? Theme.ink(0.02) : Theme.base;
+        background: !Theme.glass ? Theme.base : Theme.dark ? Theme.ink(0.02) : Theme.base.with-alpha(0.7);
     }
 
     keys := FocusScope {
@@ -117,10 +120,10 @@ export component SearchWindow inherits Window {
                 return accept;
             }
             if (event.text == Key.UpArrow && results.length > 0) {
-                root.selected = Math.max(root.selected - 1, 0);
+                root.selected = Math.max(root.selected - 1, root.query == "" ? -1 : 0);
                 return accept;
             }
-            if (event.text == Key.Return && results.length > 0) {
+            if (event.text == Key.Return && root.selected >= 0 && results.length > 0) {
                 root.activate(root.selected, event.modifiers.control, event.modifiers.shift, event.modifiers.alt);
                 return accept;
             }
@@ -167,7 +170,7 @@ export component SearchWindow inherits Window {
                         vertical-alignment: center;
                         single-line: true;
                         edited => {
-                            root.selected = 0;
+                            root.selected = self.text == "" ? -1 : 0;
                             list.content-y = 0;
                             root.query-changed(self.text);
                         }

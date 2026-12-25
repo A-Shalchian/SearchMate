@@ -8,7 +8,7 @@ use searchmate_core::apps::{self, AppEntry};
 use searchmate_core::config::Config;
 use searchmate_core::hotkey::Hotkey;
 use slint::winit_030::{winit::event::WindowEvent, EventResult, WinitWindowAccessor};
-use slint::{Color, ComponentHandle, ModelRc, SharedString, VecModel};
+use slint::{Color, ComponentHandle, Model, ModelRc, SharedString, VecModel};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::collections::HashMap;
@@ -20,6 +20,7 @@ const UPDATE_EVERY: Duration = Duration::from_secs(24 * 60 * 60);
 const WIDTH: f32 = 600.0;
 const TALLEST: f32 = 386.0;
 const MAX_RESULTS: usize = 100;
+const MAX_RECENT: usize = 5;
 const MAX_APPS: usize = 3;
 const APPS_EVERY: Duration = Duration::from_secs(5 * 60);
 const ICON_PX: u32 = 32;
@@ -135,7 +136,8 @@ fn to_item(h: &Hit) -> ResultItem {
 fn show(ui: &SearchWindow) {
     idle::leave();
     ui.set_query(SharedString::new());
-    ui.set_results(ModelRc::default());
+    ui.set_selected(-1);
+    find(ui, true);
     refresh_index(ui);
     refresh_apps(ui);
     restyle(ui);
@@ -254,10 +256,37 @@ fn changed_soon(ui: &SearchWindow) {
     });
 }
 
+fn recent_items() -> Vec<ResultItem> {
+    CONFIG.with_borrow(|c| {
+        let recent = c.recent.iter().filter(|_| c.remember).take(MAX_RECENT);
+        recent.map(|text| ResultItem { name: text.as_str().into(), recent: true, ..Default::default() }).collect()
+    })
+}
+
+fn activate(ui: &SearchWindow, i: i32, action: Action) {
+    let query = ui.get_query();
+    if query.trim().is_empty() {
+        let Some(old) = ui.get_results().row_data(i as usize) else { return };
+        ui.set_query(old.name);
+        ui.set_selected(0);
+        ui.invoke_focus_input();
+        return find(ui, false);
+    }
+    if let Some(path) = path_at(i) {
+        config::remember_search(&query);
+        let action = if path.starts_with(apps::FOLDER) { Action::Open } else { action };
+        action.run(&path);
+    }
+    hide(ui);
+}
+
 fn find(ui: &SearchWindow, keep_selected: bool) {
     let (index, query) = (INDEX.with(IndexHandle::get), ui.get_query());
+    if query.trim().is_empty() {
+        HITS.set(Vec::new());
+        return ui.set_results(ModelRc::new(VecModel::from(recent_items())));
+    }
     let found = match CONFIG.with_borrow(|c| c.only_folders) {
-        _ if query.trim().is_empty() => Vec::new(),
         true => search_where(&index, &query, MAX_RESULTS, |_, is_dir| is_dir),
         false => search(&index, &query, MAX_RESULTS),
     };
@@ -326,12 +355,8 @@ pub fn run(hidden: bool) -> Result<(), slint::PlatformError> {
 
     let weak = ui.as_weak();
     ui.on_activate(move |i, ctrl, shift, alt| {
-        if let Some(path) = path_at(i) {
-            let action = if path.starts_with(apps::FOLDER) { Action::Open } else { Action::from_mods(ctrl, shift, alt) };
-            action.run(&path);
-        }
         if let Some(ui) = weak.upgrade() {
-            hide(&ui);
+            activate(&ui, i, Action::from_mods(ctrl, shift, alt));
         }
     });
 
