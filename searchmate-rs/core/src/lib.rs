@@ -10,6 +10,7 @@ pub mod dupes;
 pub mod fileops;
 pub mod git;
 pub mod glass;
+pub mod handover;
 pub mod hotkey;
 pub mod icon;
 pub mod idle;

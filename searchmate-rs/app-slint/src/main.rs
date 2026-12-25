@@ -2,7 +2,7 @@
 
 use searchmate_core::tray::{self, Tray, TrayCommand};
 use searchmate_core::update::{self, Update};
-use searchmate_core::{actions::Action, config, file_badge, glass, hotkey, idle, metrics, search, single, system, win_e, Hit, IndexHandle};
+use searchmate_core::{actions::Action, config, file_badge, glass, handover, hotkey, idle, metrics, search, single, system, win_e, Hit, IndexHandle};
 use slint::winit_030::{winit::event::WindowEvent, EventResult, WinitWindowAccessor};
 use slint::{Color, ComponentHandle, ModelRc, SharedString, VecModel};
 use std::cell::{Cell, RefCell};
@@ -274,6 +274,7 @@ fn main() -> Result<(), slint::PlatformError> {
     .ok();
     TRAY.set(tray);
     win_e::listen(|| drop(slint::invoke_from_event_loop(show_tray_state)));
+    handover::listen();
     show_tray_state();
     check_for_updates();
     let updates = slint::Timer::default();

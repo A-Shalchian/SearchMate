@@ -17,6 +17,7 @@ pub fn show(path: &str) {
 }
 
 pub fn show_in_explorer(path: &str) {
+    crate::handover::keep_next();
     let _ = Command::new("explorer").arg(format!("/select,{path}")).spawn();
 }
 
