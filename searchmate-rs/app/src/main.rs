@@ -28,13 +28,13 @@ use pane::{Pane, Reveal, Step};
 use drives::Scope;
 use searchmate_core::fileops::Mode;
 use searchmate_core::inbox::{self, Ask, Inbox, Start};
-use searchmate_core::{actions, inside, dragdrop, drive, glass, icon::Rgba, idle, metrics, shell, system, verbs, winmenu};
+use searchmate_core::{actions, inside, dragdrop, drive, glass, icon::Rgba, idle, metrics, places, shell, system, verbs, winmenu};
 use settings::Settings;
 use slint::platform::Key;
 use slint::winit_030::{EventResult, WinitWindowAccessor, winit::event::{MouseScrollDelta, WindowEvent}};
-use slint::{CloseRequestResponse, ComponentHandle, ModelRc, SharedString, Timer, VecModel};
+use slint::{CloseRequestResponse, ComponentHandle, Model, ModelRc, SharedString, Timer, VecModel};
 use std::cell::{Cell, RefCell};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 use tab::Tab;
@@ -263,6 +263,23 @@ impl App {
         }
         drop(settings);
         self.load_places();
+        self.save_soon();
+    }
+
+    fn fold(&self, group: &str) {
+        let mut settings = self.settings.borrow_mut();
+        let was = settings.folded.len();
+        settings.folded.retain(|g| g != group);
+        if settings.folded.len() == was {
+            settings.folded.push(group.into());
+        }
+        let folded = settings.folded.len() > was;
+        drop(settings);
+        let places = self.ui.get_places();
+        for (i, mut place) in places.iter().enumerate().filter(|(_, p)| p.group == group) {
+            place.folded = folded;
+            places.set_row_data(i, place);
+        }
         self.save_soon();
     }
 
@@ -642,25 +659,14 @@ impl App {
         let phones = self.phones.borrow().clone();
         std::thread::spawn(move || {
             shell::init_thread();
-            let mut places: Vec<(String, PathBuf, String, f32, Option<Rgba>, bool)> = Vec::new();
-            let folders = [
-                ("Home", dirs::home_dir()),
-                ("Desktop", dirs::desktop_dir()),
-                ("Documents", dirs::document_dir()),
-                ("Downloads", dirs::download_dir()),
-                ("Pictures", dirs::picture_dir()),
-                ("Music", dirs::audio_dir()),
-                ("Videos", dirs::video_dir()),
-            ];
-            for (label, path) in folders {
-                if let Some(path) = path {
-                    let icon = shell::path_icon(&path.to_string_lossy());
-                    places.push((label.into(), path, String::new(), 0.0, icon, false));
-                }
-            }
+            let icon = |path: &Path| shell::path_icon(&path.to_string_lossy());
+            let mut found: Vec<Found> = Vec::new();
             for path in pins {
-                let icon = shell::path_icon(&path.to_string_lossy());
-                places.push((tab::title(&path), path, String::new(), 0.0, icon, true));
+                found.push(Found { group: "Pinned", label: tab::title(&path), icon: icon(&path), path, detail: String::new(), used: 0.0 });
+            }
+            let home = dirs::home_dir().map(|path| ("Home", path));
+            for (label, path) in home.into_iter().chain(places::folders()) {
+                found.push(Found { group: "Folders", label: label.into(), icon: icon(&path), path, detail: String::new(), used: 0.0 });
             }
             for d in shell::drives() {
                 let (detail, used) = if d.total > 0 {
@@ -669,31 +675,45 @@ impl App {
                 } else {
                     (String::new(), 0.0)
                 };
-                let icon = shell::path_icon(&d.root);
-                places.push((d.label, d.root.into(), detail, used, icon, false));
+                let path = PathBuf::from(d.root);
+                found.push(Found { group: "Drives", label: d.label, icon: icon(&path), path, detail, used });
             }
             for name in phones {
                 let path = PathBuf::from(format!("phone:{name}"));
-                places.push((name, path, String::new(), 0.0, None, false));
+                found.push(Found { group: "Phones", label: name, icon: None, path, detail: String::new(), used: 0.0 });
             }
             on_ui_thread(move |app| {
-                let items: Vec<Place> = places
+                let folded = app.settings.borrow().folded.clone();
+                let mut last = "";
+                let items: Vec<Place> = found
                     .iter()
-                    .map(|(label, path, detail, used, icon, pinned)| Place {
-                        label: label.as_str().into(),
-                        path: remote::display(path).into(),
-                        glyph: if searchmate_core::phone::is_phone(path) { "\u{e8ea}" } else if remote::is_away(path) { "\u{e968}" } else { "" }.into(),
-                        icon: icon.as_ref().map(rows::to_image).unwrap_or_default(),
-                        detail: detail.as_str().into(),
-                        used: *used,
-                        pinned: *pinned,
+                    .map(|p| Place {
+                        group: p.group.into(),
+                        first: std::mem::replace(&mut last, p.group) != p.group,
+                        folded: folded.iter().any(|g| g == p.group),
+                        label: p.label.as_str().into(),
+                        path: remote::display(&p.path).into(),
+                        glyph: if searchmate_core::phone::is_phone(&p.path) { "\u{e8ea}" } else if remote::is_away(&p.path) { "\u{e968}" } else { "" }.into(),
+                        icon: p.icon.as_ref().map(rows::to_image).unwrap_or_default(),
+                        detail: p.detail.as_str().into(),
+                        used: p.used,
+                        pinned: p.group == "Pinned",
                     })
                     .collect();
                 app.ui.set_places(ModelRc::new(VecModel::from(items)));
-                *app.places.borrow_mut() = places.into_iter().map(|p| p.1).collect();
+                *app.places.borrow_mut() = found.into_iter().map(|p| p.path).collect();
             });
         });
     }
+}
+
+struct Found {
+    group: &'static str,
+    label: String,
+    path: PathBuf,
+    detail: String,
+    used: f32,
+    icon: Option<Rgba>,
 }
 
 fn count(n: usize, noun: &str) -> String {
@@ -777,6 +797,7 @@ fn build(settings: Settings, folder: Option<PathBuf>) -> Result<Rc<App>, slint::
     ui.on_open_row_in_tab(|side, i| with_app(|a| a.activate(side as usize).open_in_tab(i as usize)));
     ui.on_select_tab(|i| with_app(|a| a.pane().select_tab(i as usize)));
     ui.on_close_tab(|i| with_app(|a| a.close_tab(i as usize)));
+    ui.on_fold(|group| with_app(|a| a.fold(&group)));
     ui.on_unpin(|i| with_app(|a| a.unpin(i as usize)));
     ui.on_palette_changed(|text| with_app(|a| a.palette_changed(&text)));
     ui.on_palette_run(|i| with_app(|a| a.run_palette(i as usize)));

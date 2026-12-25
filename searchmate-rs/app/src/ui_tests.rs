@@ -376,6 +376,13 @@ fn browse_tabs_search_and_sleep() {
         a.command("pin");
         until("pinned", || a.places.borrow().contains(&r.join("beta"))).await;
         let i = a.places.borrow().iter().position(|p| *p == r.join("beta")).unwrap();
+        assert_eq!(i, 0, "pins come first");
+        let top = a.ui.get_side_top() + 8.0;
+        assert_eq!([a.place_at(20.0, top + 10.0), a.place_at(20.0, top + 45.0)], [None, Some(0)], "the group name is not a folder");
+        a.fold("Pinned");
+        assert!(a.ui.get_places().row_data(0).unwrap().folded);
+        assert_eq!(a.place_at(20.0, top + 75.0), Some(1), "folded items take no room");
+        a.fold("Pinned");
         a.unpin(i);
         until("unpinned", || !a.places.borrow().contains(&r.join("beta"))).await;
 

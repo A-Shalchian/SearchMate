@@ -4,7 +4,7 @@ import { Glyph, ToolButton, Field, Overlay, TextButton, Span, CodeView, LongText
 
 export struct Row { name: string, icon: image, modified: string, size: string, selected: bool, cut: bool, mark: int, tag: int }
 export struct TabItem { title: string }
-export struct Place { glyph: string, label: string, path: string, icon: image, detail: string, used: float, pinned: bool }
+export struct Place { group: string, first: bool, folded: bool, glyph: string, label: string, path: string, icon: image, detail: string, used: float, pinned: bool }
 export struct Change { from: string, to: string }
 export struct MapBlock { x: length, y: length, w: length, h: length, name: string, size: string, hue: float, inner: bool, folder: bool }
 export struct ReportRow { title: string, detail: string, header: bool, can-pick: bool, picked: bool }
@@ -236,7 +236,6 @@ component FilePane inherits Rectangle {
                                 MenuItem { title: "Paste\u{9}Ctrl+V"; activated => { root.command("paste"); } }
                                 MenuItem { title: "Undo\u{9}Ctrl+Z"; activated => { root.command("undo"); } }
                                 MenuSeparator { }
-                                MenuItem { title: "Select all\u{9}Ctrl+A"; activated => { root.command("select-all"); } }
                                 Menu {
                                     title: "Sort by";
                                     MenuItem { title: "Latest added"; checkable: true; checked: root.sort-column == 3; activated => { root.sort(3); } }
@@ -244,6 +243,7 @@ component FilePane inherits Rectangle {
                                     MenuItem { title: "Date modified"; checkable: true; checked: root.sort-column == 1; activated => { root.sort(1); } }
                                     MenuItem { title: "Size"; checkable: true; checked: root.sort-column == 2; activated => { root.sort(2); } }
                                 }
+                                MenuItem { title: "Select all\u{9}Ctrl+A"; activated => { root.command("select-all"); } }
                                 MenuItem { title: "Refresh\u{9}F5"; activated => { root.command("refresh"); } }
                                 MenuSeparator { }
                                 MenuItem { title: "Copy path of this folder"; activated => { root.command("copy-folder-path"); } }
@@ -548,6 +548,7 @@ export component Explorer inherits Window {
     callback close-tab(int);
     callback open-place(int, bool);
     callback unpin(int);
+    callback fold(string);
     callback bulk-changed();
     callback palette-changed(string);
     callback palette-run(int);
@@ -723,56 +724,79 @@ export component Explorer inherits Window {
                             spacing: 1px;
                             alignment: start;
                             for place[i] in root.places: Rectangle {
-                                height: (place.detail == "" ? 32 : 52) * Theme.px;
-                                border-radius: 5px;
-                                accessible-role: button;
-                                accessible-label: place.label;
-                                accessible-description: place.detail;
-                                accessible-action-default => { root.open-place(i, false); }
-                                background: i == root.drop-place ? #10b98155 : place.path == root.address ? Theme.ink(0.09) : place-touch.has-hover ? Theme.ink(0.05) : transparent;
-                                place-menu := ContextMenuArea {
-                                    enabled: false;
-                                    Menu {
-                                        MenuItem { title: "Open"; activated => { root.open-place(i, false); } }
-                                        MenuItem { title: "Open in new tab"; activated => { root.open-place(i, true); } }
-                                        MenuItem { title: "Unpin"; enabled: place.pinned; activated => { root.unpin(i); } }
+                                property <length> head: place.first ? 30 * Theme.px : 0px;
+                                property <length> body: place.folded ? 0px : (place.detail == "" ? 32 : 52) * Theme.px;
+                                height: self.head + self.body;
+                                if place.first: Rectangle {
+                                    y: 0px;
+                                    height: parent.head;
+                                    accessible-role: button;
+                                    accessible-label: place.group;
+                                    accessible-expandable: true;
+                                    accessible-expanded: !place.folded;
+                                    accessible-action-default => { root.fold(place.group); }
+                                    HorizontalLayout {
+                                        padding-left: 10px;
+                                        padding-right: 10px;
+                                        padding-top: 6px;
+                                        Text { accessible-role: none; horizontal-stretch: 1; text: place.group; color: Theme.ink(group-touch.has-hover ? 0.8 : 0.5); font-size: 11.5 * Theme.px; font-weight: 600; vertical-alignment: center; }
+                                        if place.folded || group-touch.has-hover: Glyph { accessible-role: none; text: place.folded ? "\u{e76c}" : "\u{e70d}"; font-size: 8 * Theme.px; }
                                     }
+                                    group-touch := TouchArea { clicked => { root.fold(place.group); } }
                                 }
-                                place-touch := TouchArea {
-                                    clicked => { root.open-place(i, false); }
-                                    pointer-event(e) => {
-                                        if (e.kind == PointerEventKind.up && e.button == PointerEventButton.middle) { root.open-place(i, true); }
-                                        if (e.kind == PointerEventKind.down && e.button == PointerEventButton.right) { place-menu.show({ x: self.mouse-x, y: self.mouse-y }); }
-                                    }
-                                }
-                                HorizontalLayout {
-                                    padding-left: 10px;
-                                    padding-right: 10px;
-                                    spacing: 10px;
-                                    VerticalLayout {
-                                        alignment: center;
-                                        if place.glyph == "": Image { source: place.icon; width: 18px; height: 18px; }
-                                        if place.glyph != "": Glyph { accessible-role: none; text: place.glyph; width: 18px; }
-                                    }
-                                    VerticalLayout {
-                                        horizontal-stretch: 1;
-                                        alignment: center;
-                                        spacing: 4px;
-                                        Text { accessible-role: none; text: place.label; color: Theme.ink(0.87); overflow: elide; }
-                                        if place.detail != "": Rectangle {
-                                            height: 3px;
-                                            border-radius: 1.5px;
-                                            background: Theme.ink(0.13);
-                                            Rectangle {
-                                                x: 0;
-                                                width: parent.width * place.used;
-                                                border-radius: 1.5px;
-                                                background: place.used > 0.9 ? #f87171 : Theme.accent;
-                                            }
+                                if !place.folded: Rectangle {
+                                    y: parent.head;
+                                    height: parent.body;
+                                    border-radius: 5px;
+                                    accessible-role: button;
+                                    accessible-label: place.label;
+                                    accessible-description: place.detail;
+                                    accessible-action-default => { root.open-place(i, false); }
+                                    background: i == root.drop-place ? #10b98155 : place.path == root.address ? Theme.ink(0.09) : place-touch.has-hover ? Theme.ink(0.05) : transparent;
+                                    place-menu := ContextMenuArea {
+                                        enabled: false;
+                                        Menu {
+                                            MenuItem { title: "Open"; activated => { root.open-place(i, false); } }
+                                            MenuItem { title: "Open in new tab"; activated => { root.open-place(i, true); } }
+                                            MenuItem { title: "Unpin"; enabled: place.pinned; activated => { root.unpin(i); } }
                                         }
-                                        if place.detail != "": Text { accessible-role: none; text: place.detail; color: Theme.ink(0.5); font-size: 10.5 * Theme.px; overflow: elide; }
                                     }
-                                    if place.pinned: Glyph { accessible-role: none; text: "\u{e718}"; font-size: 10 * Theme.px; opacity: 0.5; }
+                                    place-touch := TouchArea {
+                                        clicked => { root.open-place(i, false); }
+                                        pointer-event(e) => {
+                                            if (e.kind == PointerEventKind.up && e.button == PointerEventButton.middle) { root.open-place(i, true); }
+                                            if (e.kind == PointerEventKind.down && e.button == PointerEventButton.right) { place-menu.show({ x: self.mouse-x, y: self.mouse-y }); }
+                                        }
+                                    }
+                                    HorizontalLayout {
+                                        padding-left: 10px;
+                                        padding-right: 10px;
+                                        spacing: 10px;
+                                        VerticalLayout {
+                                            alignment: center;
+                                            if place.glyph == "": Image { source: place.icon; width: 18px; height: 18px; }
+                                            if place.glyph != "": Glyph { accessible-role: none; text: place.glyph; width: 18px; }
+                                        }
+                                        VerticalLayout {
+                                            horizontal-stretch: 1;
+                                            alignment: center;
+                                            spacing: 4px;
+                                            Text { accessible-role: none; text: place.label; color: Theme.ink(0.87); overflow: elide; }
+                                            if place.detail != "": Rectangle {
+                                                height: 3px;
+                                                border-radius: 1.5px;
+                                                background: Theme.ink(0.13);
+                                                Rectangle {
+                                                    x: 0;
+                                                    width: parent.width * place.used;
+                                                    border-radius: 1.5px;
+                                                    background: place.used > 0.9 ? #f87171 : Theme.accent;
+                                                }
+                                            }
+                                            if place.detail != "": Text { accessible-role: none; text: place.detail; color: Theme.ink(0.5); font-size: 10.5 * Theme.px; overflow: elide; }
+                                        }
+                                        if place.pinned: Glyph { accessible-role: none; text: "\u{e718}"; font-size: 10 * Theme.px; opacity: 0.5; }
+                                    }
                                 }
                             }
                         }

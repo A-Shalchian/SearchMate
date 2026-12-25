@@ -111,7 +111,7 @@ impl App {
         Some((Spot::Place(place as i32), self.places.borrow().get(place)?.clone()))
     }
 
-    fn place_at(&self, x: f32, y: f32) -> Option<usize> {
+    pub fn place_at(&self, x: f32, y: f32) -> Option<usize> {
         let top = self.ui.get_side_top();
         if x < 0.0 || x >= self.ui.get_side_width() || y < top {
             return None;
@@ -119,7 +119,10 @@ impl App {
         let mut at = top + self.ui.get_side_scroll() + 8.0;
         let zoom = self.ui.global::<crate::Theme>().get_zoom();
         for (i, place) in self.ui.get_places().iter().enumerate() {
-            let height = if place.detail.is_empty() { 32.0 } else { 52.0 } * zoom;
+            if place.first {
+                at += 30.0 * zoom;
+            }
+            let height = if place.folded { 0.0 } else if place.detail.is_empty() { 32.0 } else { 52.0 } * zoom;
             if y >= at && y < at + height {
                 return Some(i);
             }
