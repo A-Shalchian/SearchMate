@@ -19,7 +19,7 @@ const COMMANDS: &[(&str, &str, &str)] = &[
     ("Rename", "F2", "rename"),
     ("Move to Recycle Bin", "Del", "recycle"),
     ("Compress to ZIP", "", "zip"),
-    ("Extract ZIP", "", "unzip"),
+    ("Extract ZIP, 7z or RAR", "", "unzip"),
     ("Preview", "Space", "preview"),
     ("Pin to sidebar", "", "pin"),
     ("Copy path", "Ctrl+Shift+C", "copy-path"),

@@ -32,6 +32,7 @@ pub mod space;
 pub mod system;
 pub mod tags;
 pub mod tray;
+pub mod unpack;
 pub mod update;
 pub mod watch;
 pub mod win_e;

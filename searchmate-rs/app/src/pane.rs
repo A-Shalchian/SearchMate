@@ -364,7 +364,7 @@ impl Pane {
         self.ui.set_selection_count(selected.len() as i32);
         let items = self.rows.items();
         let only = if let [row] = selected[..] { Some(&items[row]) } else { None };
-        self.ui.set_zip_selected(only.is_some_and(|i| !i.is_dir && i.name.to_lowercase().ends_with(".zip")));
+        self.ui.set_zip_selected(only.is_some_and(|i| !i.is_dir && searchmate_core::unpack::is_archive(&i.name)));
         self.ui.set_folder_selected(only.is_some_and(|i| i.is_dir));
         if self.searching() {
             if let Some(path) = only.filter(|i| i.note.is_some()).and_then(|_| self.rows.path(selected[0])) {

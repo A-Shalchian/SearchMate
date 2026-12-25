@@ -1,3 +1,4 @@
+use crate::unpack;
 use crate::fileops::{Progress, Report, check_name, exists, free_space};
 use rayon::prelude::*;
 use std::fs::{self, File, OpenOptions};
@@ -28,7 +29,7 @@ struct Source {
     modified: u64,
 }
 
-fn cancelled() -> io::Error {
+pub(crate) fn cancelled() -> io::Error {
     io::Error::new(io::ErrorKind::Interrupted, "Cancelled")
 }
 
@@ -179,8 +180,10 @@ fn pump(from: &mut impl Read, to: &mut impl Write, limit: u64, progress: &Progre
 /// Extracts into a new folder named after the zip. Nothing outside that folder is written.
 pub fn extract(archive: &Path, progress: &Progress) -> Report {
     let mut report = Report::default();
-    let target = free_name(archive.with_extension(""));
-    match read_zip(archive, &target, progress, &mut report) {
+    let is_zip = archive.extension().is_some_and(|e| e.eq_ignore_ascii_case("zip"));
+    let target = free_name(unpack::folder_for(archive));
+    let result = if is_zip { read_zip(archive, &target, progress, &mut report) } else { unpack::unpack(archive, &target, progress, &mut report) };
+    match result {
         Ok(()) => report.cancelled = progress.cancel.load(Relaxed),
         Err(e) => report.failed.push((archive.to_path_buf(), e.to_string())),
     }
@@ -268,14 +271,14 @@ fn extract_one<R: Read + Seek>(
     Ok(())
 }
 
-fn stream(path: &Path) -> PathBuf {
+pub(crate) fn stream(path: &Path) -> PathBuf {
     let mut name = path.as_os_str().to_owned();
     name.push(":Zone.Identifier");
     PathBuf::from(name)
 }
 
 /// Rejects names Windows would treat as something else: a drive, a device, or a hidden stream (a.txt:b).
-fn safe(path: &Path) -> bool {
+pub(crate) fn safe(path: &Path) -> bool {
     path.components().next().is_some()
         && path.components().all(|c| match c {
             Component::Normal(name) => name.to_str().is_some_and(|n| check_name(n).is_ok()),

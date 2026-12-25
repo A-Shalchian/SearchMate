@@ -182,7 +182,7 @@ component FilePane inherits Rectangle {
                                 MenuItem { title: "Move to Recycle Bin\u{9}Del"; activated => { root.command("recycle"); } }
                                 MenuSeparator { }
                                 MenuItem { title: "Compress to ZIP"; activated => { root.command("zip"); } }
-                                MenuItem { title: "Extract ZIP"; enabled: root.zip-selected; activated => { root.command("unzip"); } }
+                                MenuItem { title: "Extract"; enabled: root.zip-selected; activated => { root.command("unzip"); } }
                                 MenuItem { title: "Pin to sidebar"; enabled: root.folder-selected; activated => { root.command("pin"); } }
                                 Menu {
                                     title: "Color tag";
