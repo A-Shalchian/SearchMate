@@ -281,6 +281,25 @@ impl App {
         self.save_soon();
     }
 
+    fn move_place(&self, i: usize, pick: bool) {
+        let Some(name) = self.ui.get_places().row_data(i).map(|p| p.label.to_string()) else { return };
+        let owner = self.window_handle();
+        std::thread::spawn(move || {
+            let folder = if pick { shell::pick_folder(owner) } else { None };
+            if pick && folder.is_none() {
+                return;
+            }
+            on_ui_thread(move |app| {
+                let mut settings = app.settings.borrow_mut();
+                settings.moved.retain(|(n, _)| *n != name);
+                settings.moved.extend(folder.map(|folder| (name, folder)));
+                drop(settings);
+                app.load_places();
+                app.save_soon();
+            });
+        });
+    }
+
     fn open_place(&self, i: usize, in_tab: bool) {
         let Some((place, path)) = self.ui.get_places().row_data(i).zip(self.places.borrow().get(i).cloned()) else { return };
         match () {
@@ -689,18 +708,23 @@ impl App {
 
     fn load_places(&self) {
         const MAX_USED: usize = 5;
-        let Settings { pins, used, .. } = self.settings.borrow().clone();
+        let Settings { pins, used, moved, .. } = self.settings.borrow().clone();
         let phones = self.phones.borrow().clone();
         std::thread::spawn(move || {
             shell::init_thread();
             let icon = |path: &Path| shell::path_icon(&path.to_string_lossy());
             let mut found: Vec<Found> = Vec::new();
-            let plain = |group, label: String, path: PathBuf| Found { group, label, icon: icon(&path), path, detail: String::new(), used: 0.0, file: false };
+            let plain = |group, label: String, path: PathBuf| Found { group, label, icon: icon(&path), path, detail: String::new(), used: 0.0, file: false, moved: false };
             if pins.is_empty() {
                 found.push(Found { icon: None, ..plain("Pinned", "Pin this folder".into(), PathBuf::new()) });
             }
             let standard = dirs::home_dir().map(|path| ("Home", path)).into_iter().chain(places::folders());
-            let folders: Vec<Found> = standard.map(|(name, path)| plain("Folders", name.into(), path)).collect();
+            let folders: Vec<Found> = standard
+                .map(|(name, path)| match moved.iter().find(|(n, to)| n == name && to.is_dir()) {
+                    Some((_, to)) => Found { moved: true, ..plain("Folders", name.into(), to.clone()) },
+                    None => plain("Folders", name.into(), path),
+                })
+                .collect();
             let shown = |path: &Path| path.parent().is_none() || pins.iter().any(|p| p == path) || folders.iter().any(|f| f.path == path);
             let recent: Vec<Found> = used
                 .into_iter()
@@ -743,6 +767,7 @@ impl App {
                         pinned: p.group == "Pinned" && !p.path.as_os_str().is_empty(),
                         recent: p.group == "Recent",
                         file: p.file,
+                        moved: p.moved,
                     })
                     .collect();
                 app.ui.set_places(ModelRc::new(VecModel::from(items)));
@@ -760,6 +785,7 @@ struct Found {
     used: f32,
     icon: Option<Rgba>,
     file: bool,
+    moved: bool,
 }
 
 fn count(n: usize, noun: &str) -> String {
@@ -855,6 +881,7 @@ fn build(settings: Settings, folder: Option<PathBuf>) -> Result<Rc<App>, slint::
     ui.on_bulk_changed(|| with_app(|a| a.bulk_changed()));
     ui.on_open_place(|i, in_tab| with_app(|a| a.open_place(i as usize, in_tab)));
     ui.on_forget(|i| with_app(|a| a.forget(i as usize)));
+    ui.on_move_place(|i, pick| with_app(|a| a.move_place(i as usize, pick)));
     ui.window().on_close_requested(|| {
         let mut busy = false;
         with_app(|a| {

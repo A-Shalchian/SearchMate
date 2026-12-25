@@ -15,6 +15,8 @@ pub struct Settings {
     pub recent: Vec<PathBuf>,
     /// Files and folders in the Recent group, newest first.
     pub used: Vec<PathBuf>,
+    /// Sidebar folders that open another place than the one Windows has for them.
+    pub moved: Vec<(String, PathBuf)>,
     /// Sidebar groups that are folded up.
     pub folded: Vec<String>,
     /// Folders with an order of their own, the last changed one at the end.
@@ -84,6 +86,7 @@ impl Settings {
                 "recent" => s.recent.push(value.into()),
                 "sort" => s.sorts.extend(parse_sort(value)),
                 "used" => s.used.push(value.into()),
+                "place" => s.moved.extend(value.split_once(',').map(|(name, path)| (name.to_owned(), path.into()))),
                 "folded" => s.folded.push(value.into()),
                 _ => {}
             }
@@ -103,6 +106,9 @@ impl Settings {
         }
         for (folder, (by, ascending)) in &self.sorts {
             out += &format!("sort={},{ascending},{}\n", *by as usize, folder.display());
+        }
+        for (name, path) in &self.moved {
+            out += &format!("place={name},{}\n", path.display());
         }
         for group in &self.folded {
             out += &format!("folded={group}\n");
@@ -133,6 +139,7 @@ mod tests {
             pins: vec!["C:\\pin".into()],
             recent: vec!["C:\\seen".into()],
             used: vec!["C:\\seen\\file.txt".into()],
+            moved: vec![("Documents".into(), "D:\\a,b".into())],
             folded: vec!["Drives".into()],
             sorts: vec![("C:\\a,b".into(), (SortBy::Added, false))],
         };

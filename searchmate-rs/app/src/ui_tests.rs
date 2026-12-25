@@ -377,6 +377,12 @@ fn browse_tabs_search_and_sleep() {
         let spot = |group: &str| places().iter().position(|p| p.group == group);
         assert!(spot("Folders") < spot("Recent"), "folders stay in place while Recent changes");
         assert_eq!(places()[spot("Recent").unwrap()].path, r.to_string_lossy().as_ref());
+        let documents = places().iter().position(|p| p.label == "Documents").unwrap();
+        a.settings.borrow_mut().moved.push(("Documents".into(), r.join("beta")));
+        a.load_places();
+        until("another folder for Documents", || a.places.borrow().get(documents) == Some(&r.join("beta"))).await;
+        a.move_place(documents, false);
+        until("the usual folder again", || a.places.borrow().get(documents).is_some_and(|p| *p != r.join("beta"))).await;
 
         let tip = a.ui.global::<Tip>();
         point(&a, 104.0, 62.0);

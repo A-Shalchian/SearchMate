@@ -4,7 +4,7 @@ import { Glyph, ToolButton, Field, Overlay, TextButton, Span, CodeView, LongText
 
 export struct Row { name: string, icon: image, modified: string, size: string, selected: bool, cut: bool, mark: int, tag: int }
 export struct TabItem { title: string }
-export struct Place { group: string, first: bool, folded: bool, glyph: string, label: string, path: string, icon: image, detail: string, used: float, pinned: bool, recent: bool, file: bool }
+export struct Place { group: string, first: bool, folded: bool, glyph: string, label: string, path: string, icon: image, detail: string, used: float, pinned: bool, recent: bool, file: bool, moved: bool }
 export struct Change { from: string, to: string }
 export struct MapBlock { x: length, y: length, w: length, h: length, name: string, size: string, hue: float, inner: bool, folder: bool }
 export struct ReportRow { title: string, detail: string, header: bool, can-pick: bool, picked: bool }
@@ -558,6 +558,7 @@ export component Explorer inherits Window {
     callback unpin(int);
     callback fold(string);
     callback forget(int);
+    callback move-place(int, bool);
     callback bulk-changed();
     callback palette-changed(string);
     callback palette-run(int);
@@ -770,6 +771,8 @@ export component Explorer inherits Window {
                                             if !place.file: MenuItem { title: "Open in new tab"; activated => { root.open-place(i, true); } }
                                             if place.pinned: MenuItem { title: "Unpin"; activated => { root.unpin(i); } }
                                             if place.recent: MenuItem { title: "Remove from recent"; activated => { root.forget(i); } }
+                                            if place.group == "Folders": MenuItem { title: "Change folder\u{2026}"; activated => { root.move-place(i, true); } }
+                                            if place.moved: MenuItem { title: "Use the Windows folder again"; activated => { root.move-place(i, false); } }
                                         }
                                     }
                                     place-touch := TouchArea {
