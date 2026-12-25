@@ -2,10 +2,12 @@ use crate::inbox::{self, Ask};
 use std::io;
 use std::path::{Path, PathBuf};
 use windows_registry::{CURRENT_USER, Key};
-use windows_sys::Win32::UI::Shell::{SHCNE_ASSOCCHANGED, SHCNF_IDLIST, SHChangeNotify};
+use windows_sys::Win32::UI::Shell::{SHCNE_ASSOCCHANGED, SHCNF_IDLIST, SHChangeNotify, SetCurrentProcessExplicitAppUserModelID};
 use windows_sys::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow;
 
-const MISSING: &str = "SearchMateExplorer.exe is missing";
+const MISSING: &str = "SearchMate.exe is missing";
+/// Starts the file explorer instead of the search bar.
+pub const EXPLORER_ARG: &str = "--explorer";
 const RUN: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 const NAME: &str = "SearchMate";
 const CLASSES: &str = "Software\\Classes";
@@ -52,11 +54,11 @@ pub fn set_main_explorer(exe: &Path, on: bool) -> io::Result<()> {
 
 /// Win+E needs the search app running on new Windows versions, so turning this on also starts it with Windows.
 pub fn use_as_main_explorer(on: bool) -> io::Result<()> {
-    let exe = explorer_exe().ok_or_else(|| io::Error::other(MISSING))?;
+    let exe = program().ok_or_else(|| io::Error::other(MISSING))?;
     set_main_explorer(&exe, on)?;
-    if on && let Some(search) = beside(&["SearchMate.exe", "searchmate-slint.exe"]) {
-        start_with_windows(&search, true)?;
-        std::process::Command::new(search).arg("--hidden").spawn()?;
+    if on {
+        start_with_windows(&exe, true)?;
+        std::process::Command::new(exe).arg("--hidden").spawn()?;
     }
     Ok(())
 }
@@ -68,9 +70,8 @@ fn is_main(classes: &Key) -> bool {
 }
 
 fn turn_on(classes: &Key, exe: &Path) -> windows_registry::Result<()> {
-    let exe = exe.display();
     let win_e = classes.create(format!("{WIN_E}\\shell\\opennewwindow\\command"))?;
-    win_e.set_string("", format!("\"{exe}\""))?;
+    win_e.set_string("", open_command(exe))?;
     win_e.set_string("DelegateExecute", "")?;
     for class in ["Directory", "Drive"] {
         let shell = classes.create(format!("{class}\\shell"))?;
@@ -80,8 +81,8 @@ fn turn_on(classes: &Key, exe: &Path) -> windows_registry::Result<()> {
         }
         let verb = shell.create(VERB)?;
         verb.set_string("", "Open in SearchMate Explorer")?;
-        verb.set_string("Icon", format!("{exe}"))?;
-        verb.create("command")?.set_string("", format!("\"{exe}\" \"%1\""))?;
+        verb.set_string("Icon", format!("{},-{}", exe.display(), crate::glass::EXPLORER_ICON))?;
+        verb.create("command")?.set_string("", format!("{} \"%1\"", open_command(exe)))?;
         shell.set_string("", VERB)?;
     }
     Ok(())
@@ -115,20 +116,37 @@ pub fn open_explorer(path: Option<&Path>) -> io::Result<u32> {
     if let Some(process) = inbox::send(inbox::EXPLORER, &Ask::from_path(path)) {
         return Ok(process);
     }
-    let exe = explorer_exe().ok_or_else(|| io::Error::other(MISSING))?;
-    let process = std::process::Command::new(exe).args(path).spawn()?.id();
+    let exe = program().ok_or_else(|| io::Error::other(MISSING))?;
+    let process = std::process::Command::new(exe).arg(EXPLORER_ARG).args(path).spawn()?.id();
     unsafe { AllowSetForegroundWindow(process) };
     Ok(process)
 }
 
-/// The file explorer that is installed next to this program.
-pub fn explorer_exe() -> Option<PathBuf> {
-    beside(&["SearchMateExplorer.exe", "searchmate-explorer.exe"])
+pub fn program() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?.with_file_name("SearchMate.exe");
+    exe.is_file().then_some(exe)
 }
 
-fn beside(names: &[&str]) -> Option<PathBuf> {
-    let dir = std::env::current_exe().ok()?.parent()?.to_path_buf();
-    names.iter().map(|n| dir.join(n)).find(|p| p.is_file())
+/// Older versions had the file explorer in a program of its own, so what Windows starts may be out of date.
+pub fn refresh_main_explorer() {
+    let old = || {
+        let command = CURRENT_USER.open(format!("{CLASSES}\\{WIN_E}\\shell\\opennewwindow\\command"))?.get_string("")?;
+        windows_registry::Result::Ok(command)
+    };
+    if let (true, Some(exe), Ok(old)) = (is_main_explorer(), program(), old())
+        && old != open_command(&exe)
+    {
+        let _ = set_main_explorer(&exe, true);
+    }
+}
+
+fn open_command(exe: &Path) -> String {
+    format!("\"{}\" {EXPLORER_ARG}", exe.display())
+}
+
+/// Windows then gives the file explorer its own taskbar button, apart from the search bar.
+pub fn own_taskbar_button() {
+    unsafe { SetCurrentProcessExplicitAppUserModelID(crate::shell::wide("com.searchmate.explorer").as_ptr()) };
 }
 
 /// Windows passes a drive as "C:\", and the backslash turns the closing quote into part of the text.
@@ -150,7 +168,7 @@ mod tests {
         turn_on(&classes, exe).unwrap();
         turn_on(&classes, exe).unwrap();
         assert!(is_main(&classes));
-        assert_eq!(classes.open("Drive\\shell\\SearchMate\\command").unwrap().get_string("").unwrap(), "\"C:\\a b\\x.exe\" \"%1\"");
+        assert_eq!(classes.open("Drive\\shell\\SearchMate\\command").unwrap().get_string("").unwrap(), "\"C:\\a b\\x.exe\" --explorer \"%1\"");
         turn_off(&classes).unwrap();
         turn_off(&classes).unwrap();
         assert!(!is_main(&classes));

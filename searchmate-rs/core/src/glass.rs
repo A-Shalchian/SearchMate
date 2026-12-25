@@ -55,16 +55,20 @@ pub fn dark_title_bar(window: &impl HasWindowHandle) {
     }
 }
 
+/// Numbers of the pictures inside the exe.
+pub const SEARCH_ICON: u16 = 1;
+pub const EXPLORER_ICON: u16 = 2;
+
 pub fn small_icon_size() -> u32 {
     unsafe { GetSystemMetrics(SM_CXSMICON) as u32 }
 }
 
 /// Uses the icons inside the exe, which are drawn for each size. Windows would shrink the window's one big picture badly.
-pub fn sharp_icon(window: &impl HasWindowHandle) {
+pub fn sharp_icon(window: &impl HasWindowHandle, icon: u16) {
     for (kind, size) in [(ICON_SMALL, SM_CXSMICON), (ICON_BIG, SM_CXICON)] {
         unsafe {
             let size = GetSystemMetrics(size);
-            let icon = LoadImageW(GetModuleHandleW(std::ptr::null()), 1 as _, IMAGE_ICON, size, size, LR_SHARED);
+            let icon = LoadImageW(GetModuleHandleW(std::ptr::null()), icon as usize as _, IMAGE_ICON, size, size, LR_SHARED);
             if !icon.is_null() {
                 SendMessageW(hwnd(window) as _, WM_SETICON, kind as usize, icon as isize);
             }

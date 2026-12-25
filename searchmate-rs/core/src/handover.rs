@@ -134,7 +134,7 @@ fn swap(window: HWND) -> windows::core::Result<()> {
         Place::Start => None,
         Place::Folder(folder) => Some(folder),
     };
-    if system::explorer_exe().is_none() {
+    if system::program().is_none() {
         return Ok(());
     }
     let _ = unsafe { ShowWindow(window, SW_HIDE) };

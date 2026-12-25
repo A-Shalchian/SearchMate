@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["core", "app-slint", "app-egui", "app-explorer"]
+members = ["core", "app", "app-egui"]
 
 [workspace.package]
 version = "1.5.0"

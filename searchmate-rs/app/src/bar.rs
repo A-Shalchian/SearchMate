@@ -1,15 +1,12 @@
-#![windows_subsystem = "windows"]
-
 use searchmate_core::tray::{self, Tray, TrayCommand};
 use searchmate_core::update::{self, Update};
 use searchmate_core::{actions::Action, config, file_badge, glass, handover, hotkey, idle, metrics, search, single, system, win_e, Hit, IndexHandle};
+use crate::{ResultItem, SearchWindow};
 use slint::winit_030::{winit::event::WindowEvent, EventResult, WinitWindowAccessor};
 use slint::{Color, ComponentHandle, ModelRc, SharedString, VecModel};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Duration;
-
-slint::include_modules!();
 
 const HOTKEY: &str = "ctrl+Space";
 const SECOND_HOTKEY: &str = "ctrl+shift+Space";
@@ -184,15 +181,8 @@ fn start_indexing(index: &IndexHandle, weak: slint::Weak<SearchWindow>) {
     });
 }
 
-fn main() -> Result<(), slint::PlatformError> {
-    if std::env::args().any(|a| a == "--undo-windows-settings") {
-        if let Ok(exe) = std::env::current_exe() {
-            let _ = system::start_with_windows(&exe, false);
-            let _ = system::set_main_explorer(&exe, false);
-        }
-        return Ok(());
-    }
-    let hidden = std::env::args().any(|a| a == "--hidden");
+/// The search bar and the tray icon. This is the part that stays in the background.
+pub fn run(hidden: bool) -> Result<(), slint::PlatformError> {
     let woken: std::sync::Arc<std::sync::Mutex<Option<slint::Weak<SearchWindow>>>> = Default::default();
     let to_show = woken.clone();
     let first = single::first_copy("SearchMate.Search", !hidden, move || {
@@ -203,14 +193,7 @@ fn main() -> Result<(), slint::PlatformError> {
     if !first {
         return Ok(());
     }
-    // The software renderer skips loading the GPU driver: about 60 MB less RAM and a
-    // faster cold start. SLINT_BACKEND still overrides it for comparisons.
-    if std::env::var_os("SLINT_BACKEND").is_none() {
-        slint::BackendSelector::new()
-            .backend_name("winit".into())
-            .renderer_name("software".into())
-            .select()?;
-    }
+    crate::pick_renderer()?;
 
     let ui = SearchWindow::new()?;
     *woken.lock().unwrap() = Some(ui.as_weak());
@@ -263,7 +246,7 @@ fn main() -> Result<(), slint::PlatformError> {
     ui.window().on_winit_window_event(move |win, ev| {
         if !glass_applied.replace(true) {
             glass::apply(&win.window_handle());
-            glass::sharp_icon(&win.window_handle());
+            glass::sharp_icon(&win.window_handle(), glass::SEARCH_ICON);
             win.with_winit_window(|w| {
                 if let Some(m) = w.current_monitor() {
                     let (ms, mp, ws) = (m.size(), m.position(), w.outer_size());
@@ -323,6 +306,7 @@ fn main() -> Result<(), slint::PlatformError> {
     .ok();
     TRAY.set(tray);
     if !single::is_test_copy() {
+        system::refresh_main_explorer();
         win_e::listen(|| drop(slint::invoke_from_event_loop(show_tray_state)));
         handover::listen();
     }

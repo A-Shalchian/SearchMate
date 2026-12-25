@@ -47,7 +47,7 @@ pub fn create(tooltip: &str, on_command: impl Fn(TrayCommand) + Send + Sync + 's
     menu.append_items(&[&open, &explorer, &a, &startup, &main_explorer, &b, &rebuild, &update, &c, &quit]).map_err(|e| e.to_string())?;
 
     let size = crate::glass::small_icon_size();
-    let icon = tray_icon::Icon::from_resource(1, Some((size, size))).map_err(|e| e.to_string())?;
+    let icon = tray_icon::Icon::from_resource(crate::glass::SEARCH_ICON, Some((size, size))).map_err(|e| e.to_string())?;
     let tray = TrayIconBuilder::new()
         .with_icon(icon)
         .with_tooltip(tooltip)

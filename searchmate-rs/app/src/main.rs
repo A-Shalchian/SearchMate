@@ -1,5 +1,6 @@
 #![windows_subsystem = "windows"]
 
+mod bar;
 mod bulk_panel;
 mod drives;
 mod drop;
@@ -784,8 +785,30 @@ fn main() -> Result<(), slint::PlatformError> {
             winmenu::serve(x.parse().unwrap_or(0), y.parse().unwrap_or(0));
             return Ok(());
         }
+        [arg, rest @ ..] if arg == system::EXPLORER_ARG => return explorer(rest),
+        [arg, ..] if arg == NEW_WINDOW => return explorer(&args),
+        [arg] if arg == "--undo-windows-settings" => {
+            if let Ok(exe) = std::env::current_exe() {
+                let _ = system::start_with_windows(&exe, false);
+                let _ = system::set_main_explorer(&exe, false);
+            }
+            return Ok(());
+        }
         _ => {}
     }
+    bar::run(args.iter().any(|a| a == "--hidden"))
+}
+
+/// The software renderer skips loading the GPU driver: about 60 MB less RAM and a faster
+/// start. SLINT_BACKEND overrides it for comparisons.
+fn pick_renderer() -> Result<(), slint::PlatformError> {
+    if std::env::var_os("SLINT_BACKEND").is_some() {
+        return Ok(());
+    }
+    slint::BackendSelector::new().backend_name("winit".into()).renderer_name("software".into()).select()
+}
+
+fn explorer(args: &[String]) -> Result<(), slint::PlatformError> {
     let own_window = args.first().is_some_and(|a| a == NEW_WINDOW);
     let asked = args.get(own_window as usize).map(|a| system::path_from_arg(a)).filter(|p| p.exists());
     let inbox = match own_window {
@@ -808,9 +831,8 @@ fn main() -> Result<(), slint::PlatformError> {
         Start::Sent => return Ok(()),
         Start::Alone => None,
     };
-    if std::env::var_os("SLINT_BACKEND").is_none() {
-        slint::BackendSelector::new().backend_name("winit".into()).renderer_name("software".into()).select()?;
-    }
+    system::own_taskbar_button();
+    pick_renderer()?;
     let file = asked.as_ref().filter(|p| p.is_file()).cloned();
     let folder = match &file {
         Some(file) => file.parent().map(Into::into),
@@ -825,7 +847,7 @@ fn main() -> Result<(), slint::PlatformError> {
         if !styled.replace(true) {
             glass::apply(&window.window_handle());
             glass::dark_title_bar(&window.window_handle());
-            glass::sharp_icon(&window.window_handle());
+            glass::sharp_icon(&window.window_handle(), glass::EXPLORER_ICON);
             Timer::single_shot(Duration::ZERO, || {
                 metrics::report("first_frame_ms", format!("{:.1}", metrics::ms_since_process_start()));
                 with_app(|a| {

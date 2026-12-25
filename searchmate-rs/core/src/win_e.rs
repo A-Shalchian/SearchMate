@@ -67,7 +67,7 @@ pub fn listen(changed_setting: impl Fn() + Send + 'static) {
         let changed = event();
         let mut hook: HHOOK = null_mut();
         loop {
-            let on = system::is_main_explorer() && system::explorer_exe().is_some();
+            let on = system::is_main_explorer() && system::program().is_some();
             unsafe {
                 if on && hook.is_null() {
                     let _ = RegisterHotKey(None, HOTKEY, MOD_WIN, NO_KEY as u32);

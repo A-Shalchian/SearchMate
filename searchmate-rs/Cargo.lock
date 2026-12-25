@@ -4821,6 +4821,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "searchmate"
+version = "1.5.0"
+dependencies = [
+ "dirs",
+ "embed-resource",
+ "i-slint-backend-testing",
+ "rayon",
+ "searchmate-core",
+ "slint",
+ "slint-build",
+ "windows-sys 0.101.0",
+]
+
+[[package]]
 name = "searchmate-core"
 version = "1.5.0"
 dependencies = [
@@ -4852,30 +4866,6 @@ dependencies = [
  "eframe",
  "embed-resource",
  "searchmate-core",
-]
-
-[[package]]
-name = "searchmate-explorer"
-version = "1.5.0"
-dependencies = [
- "dirs",
- "embed-resource",
- "i-slint-backend-testing",
- "rayon",
- "searchmate-core",
- "slint",
- "slint-build",
- "windows-sys 0.101.0",
-]
-
-[[package]]
-name = "searchmate-slint"
-version = "1.5.0"
-dependencies = [
- "embed-resource",
- "searchmate-core",
- "slint",
- "slint-build",
 ]
 
 [[package]]

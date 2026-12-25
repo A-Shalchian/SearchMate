@@ -1,11 +1,20 @@
 [package]
-name = "searchmate-slint"
+name = "searchmate"
 version.workspace = true
 edition = "2024"
 
+[features]
+shots = []
+
 [dependencies]
+dirs = "7.0.0"
+rayon = "1.12.0"
 searchmate-core = { path = "../core" }
 slint = { version = "1.19.1", features = ["raw-window-handle-06", "unstable-winit-030"] }
+
+[dev-dependencies]
+i-slint-backend-testing = "=1.19.1"
+windows-sys = { version = "0.101.0", features = ["Win32_System_StationsAndDesktops", "Win32_Security"] }
 
 [build-dependencies]
 embed-resource = "3.0.12"
