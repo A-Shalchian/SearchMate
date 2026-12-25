@@ -1,0 +1,56 @@
+name: Update site
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - CHANGELOG.md
+      - assets/changelog/**
+      - .github/workflows/update-site.yml
+  release:
+    types: [published, released]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: update-site
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          repository: A-Shalchian/SearchMate-Site
+          ref: master
+          ssh-key: ${{ secrets.SITE_DEPLOY_KEY }}
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - run: node scripts/sync.mjs
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+
+      - id: changes
+        run: |
+          if [ -n "$(git status --porcelain -- src/release.json src/changelog)" ]; then
+            echo "found=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - if: steps.changes.outputs.found
+        run: npm ci && npm run build
+
+      - if: steps.changes.outputs.found
+        run: |
+          git config user.name "A-Shalchian"
+          git config user.email "162397874+A-Shalchian@users.noreply.github.com"
+          git add src/release.json
+          git diff --cached --quiet || git commit -m "new app version to download"
+          git add src/changelog
+          git diff --cached --quiet || git commit -m "updated changelog"
+          git push
