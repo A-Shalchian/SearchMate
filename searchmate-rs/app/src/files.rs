@@ -297,9 +297,17 @@ impl App {
     }
 
     pub fn new_folder(&self) {
+        self.create("folder", |dir| if is_away(dir) { remote::new_folder(dir) } else { fileops::new_folder(dir) });
+    }
+
+    pub fn new_file(&self) {
+        self.create("file", fileops::new_file);
+    }
+
+    fn create(&self, what: &'static str, make: fn(&Path) -> std::io::Result<PathBuf>) {
         let (dir, side) = (self.pane().path(), self.pane().side);
         std::thread::spawn(move || {
-            let result = if is_away(&dir) { remote::new_folder(&dir) } else { fileops::new_folder(&dir) };
+            let result = make(&dir);
             on_ui_thread(move |app| {
                 let pane = &app.panes[side];
                 match result {
@@ -311,7 +319,7 @@ impl App {
                             pane.after_change(Reveal::Rename(name_of(&path)), "");
                         }
                     }
-                    Err(e) => pane.note(format!("Can't create a folder here. {e}")),
+                    Err(e) => pane.note(format!("Can't create a {what} here. {e}")),
                 }
             });
         });

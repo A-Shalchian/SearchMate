@@ -208,6 +208,7 @@ component FilePane inherits Rectangle {
                             enabled: false;
                             Menu {
                                 MenuItem { title: "New folder\u{9}Ctrl+Shift+N"; activated => { root.command("new-folder"); } }
+                                MenuItem { title: "New file"; activated => { root.command("new-file"); } }
                                 MenuItem { title: "Paste\u{9}Ctrl+V"; activated => { root.command("paste"); } }
                                 MenuItem { title: "Undo\u{9}Ctrl+Z"; activated => { root.command("undo"); } }
                                 MenuSeparator { }

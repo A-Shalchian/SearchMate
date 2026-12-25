@@ -590,9 +590,17 @@ pub fn check_name(name: &str) -> Result<(), &'static str> {
 }
 
 pub fn new_folder(dir: &Path) -> io::Result<PathBuf> {
+    first_free(dir, "New folder", "", |path| fs::create_dir(path))
+}
+
+pub fn new_file(dir: &Path) -> io::Result<PathBuf> {
+    first_free(dir, "New file", ".txt", |path| fs::File::create_new(path).map(drop))
+}
+
+fn first_free(dir: &Path, stem: &str, ext: &str, create: impl Fn(&Path) -> io::Result<()>) -> io::Result<PathBuf> {
     for n in 1.. {
-        let path = dir.join(if n == 1 { "New folder".to_owned() } else { format!("New folder ({n})") });
-        match fs::create_dir(&path) {
+        let path = dir.join(if n == 1 { format!("{stem}{ext}") } else { format!("{stem} ({n}){ext}") });
+        match create(&path) {
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
             result => return result.map(|_| path),
         }

@@ -8,6 +8,7 @@ const MAX_SHOWN: usize = 40;
 /// Title, keys, command name.
 const COMMANDS: &[(&str, &str, &str)] = &[
     ("New folder", "Ctrl+Shift+N", "new-folder"),
+    ("New file", "", "new-file"),
     ("New tab", "Ctrl+T", "new-tab"),
     ("New window", "Ctrl+N", "new-window"),
     ("Two panes", "Ctrl+D", "split"),

@@ -273,7 +273,7 @@ impl App {
 
     fn command(&self, name: &str) {
         let pane = self.pane();
-        if remote::is_away(&pane.path()) && matches!(name, "terminal" | "vscode" | "windows-menu" | "windows-explorer") {
+        if remote::is_away(&pane.path()) && matches!(name, "new-file" | "terminal" | "vscode" | "windows-menu" | "windows-explorer") {
             return pane.note("This works only for files on this computer");
         }
         match name {
@@ -294,6 +294,7 @@ impl App {
             "rename" if pane.rows.selected().len() > 1 => self.open_bulk(),
             "rename" => pane.start_rename(),
             "new-folder" => self.new_folder(),
+            "new-file" => self.new_file(),
             "undo" => self.undo(),
             "cancel" => self.cancel_job(),
             "select-all" => pane.select_all(),

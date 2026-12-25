@@ -1,4 +1,4 @@
-use searchmate_core::fileops::{Mode, Progress, check_name, new_folder, paste, plan, recycle, rename, restore, transfer};
+use searchmate_core::fileops::{Mode, Progress, check_name, new_file, new_folder, paste, plan, recycle, rename, restore, transfer};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering::Relaxed;
@@ -143,6 +143,9 @@ fn names_and_rename() {
     let first = new_folder(&t.0).unwrap();
     let second = new_folder(&t.0).unwrap();
     assert!(second.ends_with("New folder (2)"));
+    let files = [new_file(&t.0).unwrap(), new_file(&t.0).unwrap()];
+    assert!(files[0].ends_with("New file.txt") && files[1].ends_with("New file (2).txt"));
+    assert!(files.iter().all(|f| f.metadata().unwrap().len() == 0));
     assert!(rename(&first, &second).is_err());
     rename(&first, &t.0.join("NEW FOLDER")).unwrap();
     assert!(first.exists() && second.exists());
