@@ -1,4 +1,4 @@
-use searchmate_core::fileops::{Mode, Progress, check_name, new_folder, paste, plan, recycle, rename, transfer};
+use searchmate_core::fileops::{Mode, Progress, check_name, new_folder, paste, plan, recycle, rename, restore, transfer};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering::Relaxed;
@@ -149,13 +149,33 @@ fn names_and_rename() {
 }
 
 #[test]
-#[ignore = "leaves one small file in the Recycle Bin"]
-fn recycle_bin() {
+fn deleted_items_come_back_from_the_recycle_bin() {
     let t = Temp::new(&std::env::temp_dir(), "bin");
     let file = t.0.join("searchmate recycle test.txt");
     fs::write(&file, "safe to delete").unwrap();
     let r = recycle(&[file.clone()], 0);
     assert!(r.failed.is_empty() && !file.exists(), "{r:?}");
+    let bin = r.finished[0].1.clone();
+    assert!(bin.is_file(), "{bin:?}");
+
+    fs::write(&file, "a new one").unwrap();
+    let back = [(bin.clone(), file.clone())];
+    assert_eq!(restore(&back).failed.len(), 1);
+    assert_eq!(fs::read_to_string(&file).unwrap(), "a new one", "nothing is overwritten");
+    fs::remove_file(&file).unwrap();
+    let r = restore(&back);
+    assert!(r.failed.is_empty() && !bin.exists(), "{r:?}");
+    assert_eq!(fs::read_to_string(&file).unwrap(), "safe to delete");
+    assert!(!bin.with_file_name(bin.file_name().unwrap().to_string_lossy().replacen("$R", "$I", 1)).exists());
+
+    let folder = t.0.join("folder").join("inner");
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(folder.join("deep.txt"), "x").unwrap();
+    let r = recycle(&[folder.clone()], 0);
+    fs::remove_dir(t.0.join("folder")).unwrap();
+    assert!(restore(&[(r.finished[0].1.clone(), folder.clone())]).failed.is_empty());
+    assert!(folder.join("deep.txt").exists(), "the folder around it is made again");
+    assert_eq!(restore(&[(file, folder)]).failed.len(), 1, "only items in the bin are moved");
 }
 
 #[test]

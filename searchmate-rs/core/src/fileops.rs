@@ -7,15 +7,16 @@ use std::os::windows::ffi::OsStrExt;
 use std::os::windows::fs::MetadataExt;
 use std::path::{Component, Path, PathBuf, Prefix};
 use std::ptr::{null, null_mut};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 use windows::Win32::Foundation::HWND;
-use windows::Win32::System::Com::{CLSCTX_ALL, CoCreateInstance};
+use windows::Win32::System::Com::{CLSCTX_ALL, CoCreateInstance, CoTaskMemFree};
 use windows::Win32::UI::Shell::{
     FILEOPERATION_FLAGS, FOF_ALLOWUNDO, FOF_NO_CONNECTED_ELEMENTS, FOF_NOCONFIRMATION, FOF_NOCONFIRMMKDIR,
-    FOF_WANTNUKEWARNING, FOFX_RECYCLEONDELETE, FileOperation, IFileOperation, IShellItem, SHCreateItemFromParsingName,
+    FOF_WANTNUKEWARNING, FOFX_RECYCLEONDELETE, FileOperation, IFileOperation, IFileOperationProgressSink,
+    IFileOperationProgressSink_Impl, IShellItem, SHCreateItemFromParsingName, SIGDN_FILESYSPATH,
 };
-use windows::core::HSTRING;
+use windows::core::{HRESULT, HSTRING, PCWSTR, Ref, implement};
 use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, INVALID_HANDLE_VALUE};
 use windows_sys::Win32::Storage::FileSystem::{
     COPY_FILE_FAIL_IF_EXISTS, CopyFileExW, CreateDirectoryExW, CreateFileW, FILE_SHARE_READ, FILE_SHARE_WRITE,
@@ -439,12 +440,121 @@ unsafe fn run(op: &IFileOperation) -> windows::core::Result<bool> {
     }
 }
 
-/// Sends items to the Recycle Bin. On drives without one, Windows asks before deleting for good.
+/// Notes where Windows puts each deleted item, because the Recycle Bin gives it a new name.
+#[implement(IFileOperationProgressSink)]
+struct Bin(Arc<Mutex<Vec<Pair>>>);
+
+#[allow(non_snake_case)]
+impl IFileOperationProgressSink_Impl for Bin_Impl {
+    fn PostDeleteItem(&self, _: u32, item: Ref<IShellItem>, result: HRESULT, bin: Ref<IShellItem>) -> windows::core::Result<()> {
+        if result.is_ok()
+            && let (Some(item), Some(bin)) = (item.as_ref(), bin.as_ref())
+            && let (Some(from), Some(to)) = (disk_path(item), disk_path(bin))
+        {
+            self.0.lock().unwrap().push((from, to));
+        }
+        Ok(())
+    }
+    fn StartOperations(&self) -> windows::core::Result<()> {
+        Ok(())
+    }
+    fn FinishOperations(&self, _: HRESULT) -> windows::core::Result<()> {
+        Ok(())
+    }
+    fn PreRenameItem(&self, _: u32, _: Ref<IShellItem>, _: &PCWSTR) -> windows::core::Result<()> {
+        Ok(())
+    }
+    fn PostRenameItem(&self, _: u32, _: Ref<IShellItem>, _: &PCWSTR, _: HRESULT, _: Ref<IShellItem>) -> windows::core::Result<()> {
+        Ok(())
+    }
+    fn PreMoveItem(&self, _: u32, _: Ref<IShellItem>, _: Ref<IShellItem>, _: &PCWSTR) -> windows::core::Result<()> {
+        Ok(())
+    }
+    fn PostMoveItem(
+        &self, _: u32, _: Ref<IShellItem>, _: Ref<IShellItem>, _: &PCWSTR, _: HRESULT, _: Ref<IShellItem>,
+    ) -> windows::core::Result<()> {
+        Ok(())
+    }
+    fn PreCopyItem(&self, _: u32, _: Ref<IShellItem>, _: Ref<IShellItem>, _: &PCWSTR) -> windows::core::Result<()> {
+        Ok(())
+    }
+    fn PostCopyItem(
+        &self, _: u32, _: Ref<IShellItem>, _: Ref<IShellItem>, _: &PCWSTR, _: HRESULT, _: Ref<IShellItem>,
+    ) -> windows::core::Result<()> {
+        Ok(())
+    }
+    fn PreDeleteItem(&self, _: u32, _: Ref<IShellItem>) -> windows::core::Result<()> {
+        Ok(())
+    }
+    fn PreNewItem(&self, _: u32, _: Ref<IShellItem>, _: &PCWSTR) -> windows::core::Result<()> {
+        Ok(())
+    }
+    fn PostNewItem(
+        &self, _: u32, _: Ref<IShellItem>, _: &PCWSTR, _: &PCWSTR, _: u32, _: HRESULT, _: Ref<IShellItem>,
+    ) -> windows::core::Result<()> {
+        Ok(())
+    }
+    fn UpdateProgress(&self, _: u32, _: u32) -> windows::core::Result<()> {
+        Ok(())
+    }
+    fn ResetTimer(&self) -> windows::core::Result<()> {
+        Ok(())
+    }
+    fn PauseTimer(&self) -> windows::core::Result<()> {
+        Ok(())
+    }
+    fn ResumeTimer(&self) -> windows::core::Result<()> {
+        Ok(())
+    }
+}
+
+fn disk_path(item: &IShellItem) -> Option<PathBuf> {
+    unsafe {
+        let text = item.GetDisplayName(SIGDN_FILESYSPATH).ok()?;
+        let path = text.to_string().ok().map(PathBuf::from);
+        CoTaskMemFree(Some(text.0 as _));
+        path
+    }
+}
+
+/// The small file in which the Recycle Bin keeps the old name and place of an item.
+fn bin_note(item: &Path) -> Option<PathBuf> {
+    let name = item.file_name()?.to_string_lossy().into_owned();
+    let in_bin = item.parent()?.parent()?.file_name()?.eq_ignore_ascii_case("$Recycle.Bin");
+    in_bin.then(|| item.with_file_name(format!("$I{}", name.strip_prefix("$R").unwrap_or_default())))
+}
+
+/// Puts items back from the Recycle Bin, as (place in the bin, old place). An old place that is taken stays as it is.
+pub fn restore(pairs: &[Pair]) -> Report {
+    let mut report = Report::default();
+    for (bin, home) in pairs {
+        let Some(note) = bin_note(bin).filter(|_| exists(bin)) else {
+            report.failed.push((home.clone(), "It is no longer in the Recycle Bin".into()));
+            continue;
+        };
+        let _ = home.parent().map(fs::create_dir_all);
+        match rename(bin, home) {
+            Ok(()) => {
+                let _ = fs::remove_file(note);
+                report.finished.push((bin.clone(), home.clone()));
+            }
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
+                report.failed.push((home.clone(), "A new item has the same name, so the old one stays in the Recycle Bin".into()));
+            }
+            Err(e) => report.failed.push((home.clone(), e.to_string())),
+        }
+    }
+    report
+}
+
+/// Sends items to the Recycle Bin and reports where each one is now. On drives without one, Windows asks before deleting for good.
 pub fn recycle(paths: &[PathBuf], owner: isize) -> Report {
     let mut report = Report::default();
     let flags =
         FOF_ALLOWUNDO | FOFX_RECYCLEONDELETE | FOF_WANTNUKEWARNING | FOF_NOCONFIRMATION | FOF_NO_CONNECTED_ELEMENTS;
+    let places: Arc<Mutex<Vec<Pair>>> = Arc::default();
     let result = operation(owner, flags).and_then(|op| unsafe {
+        op.Advise(&IFileOperationProgressSink::from(Bin(places.clone())))?;
         for path in paths {
             op.DeleteItem(&shell_item(path)?, None)?;
         }
@@ -454,7 +564,9 @@ pub fn recycle(paths: &[PathBuf], owner: isize) -> Report {
         Ok(aborted) => report.cancelled = aborted,
         Err(e) => report.failed.push((paths[0].clone(), e.message())),
     }
-    report.finished = paths.iter().filter(|p| !exists(p)).map(|p| (p.clone(), PathBuf::new())).collect();
+    let places = places.lock().unwrap();
+    let bin_place = |p: &PathBuf| places.iter().find(|(from, _)| from == p).map(|(_, to)| to.clone()).unwrap_or_default();
+    report.finished = paths.iter().filter(|p| !exists(p)).map(|p| (p.clone(), bin_place(p))).collect();
     report
 }
 

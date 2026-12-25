@@ -19,6 +19,10 @@ pub enum Job {
     Paste { sources: Vec<PathBuf>, dest: PathBuf, mode: Mode },
     MoveBack(Vec<(PathBuf, PathBuf)>),
     Recycle(Vec<PathBuf>),
+    /// Undoes a copy, so it can't be undone itself: Ctrl+Z would then go back and forth.
+    TakeBack(Vec<PathBuf>),
+    /// As (place in the Recycle Bin, old place).
+    Restore(Vec<(PathBuf, PathBuf)>),
     Rename { pairs: Vec<(PathBuf, PathBuf)>, back: bool },
     Fill { pairs: Vec<(PathBuf, PathBuf)>, mode: Mode },
     Zip(Vec<PathBuf>),
@@ -41,7 +45,7 @@ impl Job {
     fn works_only_here(&self) -> Option<&'static str> {
         let away = |pairs: &[(PathBuf, PathBuf)]| pairs.iter().any(|(a, b)| is_away(a) || is_away(b));
         match self {
-            Job::Recycle(paths) if paths.iter().any(|p| is_away(p)) => Some("Deleting is off for phones and servers, because they have no Recycle Bin"),
+            Job::Recycle(paths) | Job::TakeBack(paths) if paths.iter().any(|p| is_away(p)) => Some("Deleting is off for phones and servers, because they have no Recycle Bin"),
             Job::Zip(paths) if paths.iter().any(|p| is_away(p)) => Some("Copy it to this computer first"),
             Job::Unzip(path) if is_away(path) => Some("Copy it to this computer first"),
             Job::Rename { pairs, .. } | Job::MoveBack(pairs) | Job::Fill { pairs, .. } if away(pairs) => Some("Rename one item at a time on a server"),
@@ -54,6 +58,7 @@ enum Undo {
     Move(Vec<(PathBuf, PathBuf)>),
     Create(Vec<PathBuf>),
     Rename(Vec<(PathBuf, PathBuf)>),
+    Recycle(Vec<(PathBuf, PathBuf)>),
 }
 
 #[derive(Default)]
@@ -130,7 +135,8 @@ impl App {
         let last = self.files.undo.borrow_mut().pop();
         match last {
             Some(Undo::Move(pairs)) => self.start(Job::MoveBack(pairs.into_iter().map(|(from, to)| (to, from)).collect())),
-            Some(Undo::Create(paths)) => self.start(Job::Recycle(paths)),
+            Some(Undo::Create(paths)) => self.start(Job::TakeBack(paths)),
+            Some(Undo::Recycle(pairs)) => self.start(Job::Restore(pairs.into_iter().map(|(home, bin)| (bin, home)).collect())),
             Some(Undo::Rename(pairs)) => {
                 let pairs = pairs.into_iter().map(|(from, to)| (to, from)).collect();
                 self.start(Job::Rename { pairs, back: true });
@@ -255,7 +261,13 @@ impl App {
                 let said = made.first().map(|p| format!("Opened a copy of {}. Changes to it don't go back.", name_of(p)));
                 (said.unwrap_or_default(), None)
             }
-            Job::Recycle(_) => (format!("Moved {done} to the Recycle Bin"), None),
+            Job::Recycle(_) => {
+                let known: Vec<_> = pairs.into_iter().filter(|(_, bin)| !bin.as_os_str().is_empty()).collect();
+                let undo = (!known.is_empty()).then_some(Undo::Recycle(known));
+                (format!("Moved {done} to the Recycle Bin"), undo)
+            }
+            Job::TakeBack(_) => (format!("Moved {done} to the Recycle Bin"), None),
+            Job::Restore(_) => (format!("Brought back {done}"), None),
         };
         if matches!(job, Job::Paste { mode: Mode::Move, .. } | Job::Rename { .. } | Job::MoveBack(_)) {
             self.tags_follow(&report.finished);
@@ -315,7 +327,8 @@ fn run(job: &Job, owner: isize, progress: &Progress) -> Report {
         Job::Paste { sources, dest, mode } => fileops::paste(sources, dest, *mode, owner, progress),
         Job::Fill { pairs, mode } => fileops::transfer(pairs.clone(), *mode, owner, progress),
         Job::MoveBack(pairs) => fileops::transfer(pairs.clone(), Mode::Move, owner, progress),
-        Job::Recycle(paths) => fileops::recycle(paths, owner),
+        Job::Recycle(paths) | Job::TakeBack(paths) => fileops::recycle(paths, owner),
+        Job::Restore(pairs) => fileops::restore(pairs),
         Job::Rename { pairs, .. } => bulk::rename_all(pairs),
         Job::Zip(paths) => archive::compress(paths, progress),
         Job::Unzip(path) => archive::extract(path, progress),

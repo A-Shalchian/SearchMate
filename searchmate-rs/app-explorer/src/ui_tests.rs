@@ -204,6 +204,11 @@ fn browse_tabs_search_and_sleep() {
         press(&a, &[Key::Control], "z");
         until("undo rename", || r.join("notes.txt").exists() && picked(&a) == ["notes.txt"]).await;
 
+        press(&a, &[], Key::Delete);
+        until("deleted", || !a.busy() && names(&a).len() == 3 && !r.join("notes.txt").exists()).await;
+        press(&a, &[Key::Control], "z");
+        until("undo brings it back", || r.join("notes.txt").exists() && picked(&a) == ["notes.txt"]).await;
+
         press(&a, &[Key::Control], "c");
         press(&a, &[Key::Control], "v");
         until("copy in the same folder", || picked(&a) == ["notes - Copy.txt"]).await;
