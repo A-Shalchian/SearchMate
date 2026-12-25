@@ -3,22 +3,50 @@
 ## 1.5.0 (December 2026)
 
 SearchMate is rewritten in Rust, and it now comes with its own file explorer.
-This is a test version. The settings window, themes and file preview of version 1.4 are not in the new search window yet.
 
 ### Search window
 
 - It opens with the same hotkey as before and reads your old search folders.
-- The installer is 11 MB. It was 89 MB.
+- New files show up in the results as soon as they are on the disk.
+- The installer is 7 MB. It was 89 MB.
 - You can start it with Windows from the tray menu.
 - It looks for updates once a day and installs one only after you click.
+- Your last searches are listed when the box is empty. You can clear them or turn this off in the settings.
+
+**Apps.** Type the name of an app and press Enter to open it.
+
+![Apps in the search window](assets/changelog/apps.png)
+
+**Preview.** Press Ctrl+P to see the selected file next to the results.
+
+![Preview in the search window](assets/changelog/search-preview.png)
+
+### Settings and themes
+
+- Change the hotkey, the folders to search, the text size and the place of the search window.
+- Pick the light theme, the dark theme, or the same as Windows.
+- Open windows change as soon as you pick something.
+
+![Settings](assets/changelog/settings.png)
+
+![Light theme](assets/changelog/light.png)
 
 ### File explorer
 
-- Tabs, two panes, six view sizes, and undo.
+- Tabs, two panes, and six view sizes.
+- Folders that other apps open become tabs in the window you already have.
+- Ctrl+Z also brings back files you moved to the Recycle Bin.
+- It opens ZIP, 7z and RAR files. Files with a password do not open yet.
+- Search in this folder, in the whole drive, or in the same files as the search window.
+- Screen readers read out files, buttons and settings.
 - You can make it the main one. Win+E and folders from other apps then open in it. You can switch back at any time. SearchMate then starts with Windows, because new Windows 11 versions need it running for Win+E.
 - When it is the main one, folders that open in Windows File Explorer open here instead. The Recycle Bin and Control Panel stay in Windows.
 
 ![The file explorer](assets/changelog/home.png)
+
+**Right-click menu.** New file, duplicate, copy or move to a folder, open with, run as administrator, create a shortcut, set as wallpaper, and properties.
+
+![Right-click menu](assets/changelog/menu.png)
 
 **Command palette.** Press Ctrl+K and type a command or a folder name.
 
