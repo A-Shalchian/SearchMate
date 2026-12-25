@@ -28,7 +28,7 @@ use pane::{Pane, Reveal, Step};
 use drives::Scope;
 use searchmate_core::fileops::Mode;
 use searchmate_core::inbox::{self, Ask, Inbox, Start};
-use searchmate_core::{actions, inside, dragdrop, drive, glass, icon::Rgba, idle, metrics, places, shell, system, verbs, winmenu};
+use searchmate_core::{actions, inside, dragdrop, drive, glass, icon::Rgba, idle, menus, metrics, places, shell, system, verbs, winmenu};
 use settings::Settings;
 use slint::platform::Key;
 use slint::winit_030::{EventResult, WinitWindowAccessor, winit::event::{MouseScrollDelta, WindowEvent}};
@@ -920,6 +920,7 @@ fn explorer(args: &[String]) -> Result<(), slint::PlatformError> {
         if !styled.replace(true) {
             look::Look::now().dress(&window.window_handle());
             glass::sharp_icon(&window.window_handle(), glass::EXPLORER_ICON);
+            menus::attach(glass::hwnd(&window.window_handle()));
             Timer::single_shot(Duration::ZERO, || {
                 metrics::report("first_frame_ms", format!("{:.1}", metrics::ms_since_process_start()));
                 with_app(|a| {

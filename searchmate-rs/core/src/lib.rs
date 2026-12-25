@@ -18,6 +18,7 @@ pub mod inbox;
 pub mod idle;
 pub mod index;
 pub mod inside;
+pub mod menus;
 pub mod metrics;
 pub mod pages;
 pub mod phone;

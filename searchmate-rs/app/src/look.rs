@@ -1,6 +1,6 @@
 use crate::Theme;
 use searchmate_core::watch::Watch;
-use searchmate_core::{config, glass};
+use searchmate_core::{config, glass, menus};
 use slint::winit_030::winit::raw_window_handle::HasWindowHandle;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
@@ -34,6 +34,7 @@ impl Look {
         theme.set_glass(self.glass);
         theme.set_zoom(self.zoom);
         glass::menus(self.dark);
+        menus::look(self.dark, self.zoom);
     }
 
     pub fn dress(&self, window: &impl HasWindowHandle) {
