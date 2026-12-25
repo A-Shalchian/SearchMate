@@ -137,13 +137,15 @@ export component SettingsWindow inherits Window {
     min-height: 360px;
     default-font-size: 13 * Theme.px;
 
+    forward-focus: keys-of-page;
     init => { Palette.color-scheme = Theme.dark ? ColorScheme.dark : ColorScheme.light; }
     property <bool> dark: Theme.dark;
     changed dark => { Palette.color-scheme = root.dark ? ColorScheme.dark : ColorScheme.light; }
 
     Rectangle { background: Theme.base.with-alpha(Theme.glass ? (Theme.dark ? 0.6 : 0.78) : 1); }
 
-    FocusScope {
+    keys-of-page := FocusScope {
+        focus-on-tab-navigation: false;
         key-pressed(e) => {
             if (e.text == Key.Escape) {
                 root.leave();
