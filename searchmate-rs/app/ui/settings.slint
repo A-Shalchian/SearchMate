@@ -101,6 +101,7 @@ export component SettingsWindow inherits Window {
     in property <[string]> skipped;
     in property <bool> only-folders;
     in property <bool> remember;
+    in property <bool> preview;
     in property <int> recent-count;
     in property <int> theme;
     in property <int> text-size;
@@ -213,6 +214,11 @@ export component SettingsWindow inherits Window {
                     Line {
                         label: "Show only folders";
                         Switch { label: "Show only folders"; on: root.only-folders; toggled(on) => { root.set-switch("onlyFolders", on); } }
+                    }
+                    Line {
+                        label: "Show a preview next to the results";
+                        note: "Ctrl+P in the search bar does the same";
+                        Switch { label: "Show a preview next to the results"; on: root.preview; toggled(on) => { root.set-switch("preview", on); } }
                     }
                     Line {
                         label: "Remember my searches";

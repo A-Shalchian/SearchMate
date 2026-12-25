@@ -2,6 +2,7 @@ use searchmate_core::tray::{self, Tray, TrayCommand};
 use searchmate_core::update::{self, Update};
 use searchmate_core::{actions::Action, config, file_badge, glass, handover, hotkey, idle, metrics, shell, search, search_where, single, system, win_e, Hit, IndexHandle};
 use crate::look::{self, Look};
+use crate::preview::{self, Content};
 use crate::rows;
 use crate::{ResultItem, SearchWindow, Theme};
 use searchmate_core::apps::{self, AppEntry};
@@ -12,20 +13,28 @@ use slint::{Color, ComponentHandle, Model, ModelRc, SharedString, VecModel};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::collections::HashMap;
+use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::time::{Duration, Instant};
 
 const SECOND_HOTKEY: &str = "ctrl+shift+Space";
 const UPDATE_EVERY: Duration = Duration::from_secs(24 * 60 * 60);
 /// The size of the window with a full list, as in bar.slint.
 const WIDTH: f32 = 600.0;
+const WIDE: f32 = 980.0;
 const TALLEST: f32 = 386.0;
 const MAX_RESULTS: usize = 100;
+const PREVIEW_DELAY: Duration = Duration::from_millis(80);
+const APP_PX: u32 = 128;
 const MAX_RECENT: usize = 5;
 const MAX_APPS: usize = 3;
 const APPS_EVERY: Duration = Duration::from_secs(5 * 60);
 const ICON_PX: u32 = 32;
 const SETTLE: Duration = Duration::from_secs(1);
 const IDLE_DELAY: Duration = Duration::from_secs(2);
+
+/// Counts up, so that a slow preview of an earlier row is thrown away.
+static PREVIEW: AtomicU64 = AtomicU64::new(0);
 
 thread_local! {
     static TRAY: RefCell<Option<Tray>> = const { RefCell::new(None) };
@@ -164,7 +173,7 @@ fn place(ui: &SearchWindow) {
         let Some([left, top, right, bottom]) = glass::free_area() else { return };
         let scale = w.scale_factor() as f32;
         let edge = (EDGE * scale) as i32;
-        let (width, tallest) = ((WIDTH * zoom * scale) as i32, (TALLEST * zoom * scale) as i32);
+        let (width, tallest) = ((if ui.get_preview_open() { WIDE } else { WIDTH } * zoom * scale) as i32, (TALLEST * zoom * scale) as i32);
         let x = match position.as_str() {
             p if p.ends_with("left") => left + edge,
             p if p.ends_with("right") => right - width - edge,
@@ -183,6 +192,7 @@ fn place(ui: &SearchWindow) {
 fn settings_changed(ui: &SearchWindow) {
     let new = config::load();
     let old = CONFIG.replace(new.clone());
+    set_preview(ui, new.preview);
     restyle(ui);
     if (&old.paths, &old.excludes) != (&new.paths, &new.excludes) {
         start_indexing(&INDEX.with(IndexHandle::clone), ui.as_weak());
@@ -209,6 +219,8 @@ fn hide(ui: &SearchWindow) {
     let _ = ui.hide();
     ui.set_query(SharedString::new());
     ui.set_results(ModelRc::default());
+    HITS.set(Vec::new());
+    show_preview(ui);
     idle_soon(ui);
 }
 
@@ -256,6 +268,62 @@ fn changed_soon(ui: &SearchWindow) {
     });
 }
 
+/// Shows what is in the selected file, a moment after the selection stops moving.
+fn show_preview(ui: &SearchWindow) {
+    let id = PREVIEW.fetch_add(1, Relaxed) + 1;
+    let row = ui.get_selected() as usize;
+    let hit = HITS.with_borrow(|hits| hits.get(row).cloned()).filter(|_| ui.get_preview_open());
+    let Some(hit) = hit else { return clear_preview(ui) };
+    let weak = ui.as_weak();
+    std::thread::spawn(move || {
+        std::thread::sleep(PREVIEW_DELAY);
+        if PREVIEW.load(Relaxed) != id {
+            return;
+        }
+        shell::init_thread();
+        let (info, content) = if hit.path.starts_with(apps::FOLDER) {
+            ("App".to_owned(), Content::Picture(shell::thumbnail(&hit.path, APP_PX)))
+        } else {
+            let path = Path::new(&hit.path);
+            (preview::describe(path), preview::read(path))
+        };
+        let _ = weak.upgrade_in_event_loop(move |ui| {
+            if PREVIEW.load(Relaxed) != id {
+                return;
+            }
+            clear_preview(&ui);
+            ui.set_preview_title(hit.name.into());
+            ui.set_preview_info(info.into());
+            match content {
+                Content::Text(text) => ui.set_preview_text(text.into()),
+                Content::Code(lines) => {
+                    let (widest, code) = preview::code_model(lines);
+                    ui.set_preview_widest(widest);
+                    ui.set_preview_code(code);
+                }
+                Content::Pages(_, page) => ui.set_preview_image(page.map(|i| rows::to_image(&i)).unwrap_or_default()),
+                Content::Picture(image) => ui.set_preview_image(image.map(|i| rows::to_thumbnail(&i)).unwrap_or_default()),
+            }
+        });
+    });
+}
+
+fn clear_preview(ui: &SearchWindow) {
+    ui.set_preview_title(SharedString::new());
+    ui.set_preview_info(SharedString::new());
+    ui.set_preview_text(SharedString::new());
+    ui.set_preview_code(ModelRc::default());
+    ui.set_preview_image(slint::Image::default());
+}
+
+fn set_preview(ui: &SearchWindow, open: bool) {
+    if ui.get_preview_open() != open {
+        ui.set_preview_open(open);
+        place(ui);
+        show_preview(ui);
+    }
+}
+
 fn recent_items() -> Vec<ResultItem> {
     CONFIG.with_borrow(|c| {
         let recent = c.recent.iter().filter(|_| c.remember).take(MAX_RECENT);
@@ -284,6 +352,7 @@ fn find(ui: &SearchWindow, keep_selected: bool) {
     let (index, query) = (INDEX.with(IndexHandle::get), ui.get_query());
     if query.trim().is_empty() {
         HITS.set(Vec::new());
+        show_preview(ui);
         return ui.set_results(ModelRc::new(VecModel::from(recent_items())));
     }
     let found = match CONFIG.with_borrow(|c| c.only_folders) {
@@ -300,6 +369,7 @@ fn find(ui: &SearchWindow, keep_selected: bool) {
         let row = before.get(row).and_then(|old| HITS.with_borrow(|hits| hits.iter().position(|h| h.path == old.path)));
         ui.set_selected(row.unwrap_or(0) as i32);
     }
+    show_preview(ui);
 }
 
 fn path_at(row: i32) -> Option<String> {
@@ -363,6 +433,23 @@ pub fn run(hidden: bool) -> Result<(), slint::PlatformError> {
     ui.on_copy_path(|i| {
         if let Some(path) = path_at(i).filter(|p| !p.starts_with(apps::FOLDER)) {
             Action::Copy.run(&path);
+        }
+    });
+
+    ui.set_preview_open(CONFIG.with_borrow(|c| c.preview));
+    let weak = ui.as_weak();
+    ui.on_selection_changed(move || {
+        if let Some(ui) = weak.upgrade() {
+            show_preview(&ui);
+        }
+    });
+
+    let weak = ui.as_weak();
+    ui.on_toggle_preview(move || {
+        if let Some(ui) = weak.upgrade() {
+            let open = !ui.get_preview_open();
+            let _ = config::set("preview", open.into());
+            set_preview(&ui, open);
         }
     });
 

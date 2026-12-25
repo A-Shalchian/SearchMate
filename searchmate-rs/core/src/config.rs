@@ -27,6 +27,8 @@ pub struct Config {
     pub glass: bool,
     pub only_folders: bool,
     pub remember: bool,
+    /// Whether the search bar shows what is in the selected file.
+    pub preview: bool,
     /// Newest first.
     pub recent: Vec<String>,
 }
@@ -106,6 +108,7 @@ fn parse(text: &str) -> Config {
         glass: all["glass"].as_bool().unwrap_or(true),
         only_folders: all["onlyFolders"].as_bool().unwrap_or(false),
         remember: all["rememberSearches"].as_bool().unwrap_or(true),
+        preview: all["preview"].as_bool().unwrap_or(false),
         recent: list("recentSearches"),
     }
 }

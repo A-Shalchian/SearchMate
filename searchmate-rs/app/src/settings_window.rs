@@ -144,6 +144,7 @@ fn refresh(ui: &SettingsWindow) {
     ui.set_skipped(list(config.excludes));
     ui.set_only_folders(config.only_folders);
     ui.set_remember(config.remember);
+    ui.set_preview(config.preview);
     ui.set_recent_count(config.recent.len() as i32);
     ui.set_theme(config.theme as i32);
     ui.set_text_size(TEXT_SIZES.iter().position(|&s| s == config.text).unwrap_or(1) as i32);

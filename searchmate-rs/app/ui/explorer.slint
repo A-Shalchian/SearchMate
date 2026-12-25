@@ -1,12 +1,11 @@
 import { ListView, Palette } from "std-widgets.slint";
 import { Theme } from "theme.slint";
-import { Glyph, ToolButton, Field, Overlay, TextButton } from "parts.slint";
+import { Glyph, ToolButton, Field, Overlay, TextButton, Span, CodeView, LongText } from "parts.slint";
 
 export struct Row { name: string, icon: image, modified: string, size: string, selected: bool, cut: bool, mark: int, tag: int }
 export struct TabItem { title: string }
 export struct Place { glyph: string, label: string, path: string, icon: image, detail: string, used: float, pinned: bool }
 export struct Change { from: string, to: string }
-export struct Span { text: string, color: color }
 export struct MapBlock { x: length, y: length, w: length, h: length, name: string, size: string, hue: float, inner: bool, folder: bool }
 export struct ReportRow { title: string, detail: string, header: bool, can-pick: bool, picked: bool }
 export struct PaletteItem { title: string, detail: string, folder: bool }
@@ -787,26 +786,8 @@ export component Explorer inherits Window {
                     Rectangle {
                         vertical-stretch: 1;
                         clip: true;
-                        if root.preview-text != "": Flickable {
-                            content-height: body.preferred-height;
-                            body := Text {
-                                width: parent.width;
-                                text: root.preview-text;
-                                color: Theme.ink(0.82);
-                                font-family: "Cascadia Mono";
-                                font-size: 12 * Theme.px;
-                                wrap: word-wrap;
-                            }
-                        }
-                        if root.preview-code.length > 0: ListView {
-                            content-width: max(self.visible-width, root.preview-widest * 7.1 * Theme.px + 60px);
-                            for line[i] in root.preview-code: HorizontalLayout {
-                                height: 17 * Theme.px;
-                                Text { width: 46 * Theme.px; text: i + 1; color: Theme.ink(0.25); font-family: "Cascadia Mono"; font-size: 12 * Theme.px; }
-                                for span in line: Text { text: span.text; color: span.color; font-family: "Cascadia Mono"; font-size: 12 * Theme.px; wrap: no-wrap; }
-                                Rectangle { horizontal-stretch: 1; }
-                            }
-                        }
+                        if root.preview-text != "": LongText { text: root.preview-text; }
+                        if root.preview-code.length > 0: CodeView { lines: root.preview-code; widest: root.preview-widest; }
                         if root.preview-text == "" && root.preview-code.length == 0: Image {
                             source: root.preview-image;
                             width: min(parent.width, root.preview-image.width * 1phx);

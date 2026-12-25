@@ -1,6 +1,6 @@
 import { Palette } from "std-widgets.slint";
 import { Theme } from "theme.slint";
-import { Glyph } from "parts.slint";
+import { Glyph, ToolButton, Span, CodeView, LongText } from "parts.slint";
 
 export struct ResultItem {
     name: string,
@@ -81,6 +81,17 @@ export component SearchWindow inherits Window {
     callback copy-path(int);
     callback dismiss();
     callback open-settings();
+    callback toggle-preview();
+    callback selection-changed();
+
+    in property <bool> preview-open;
+    in property <string> preview-title;
+    in property <string> preview-info;
+    in property <string> preview-text;
+    in property <[[Span]]> preview-code;
+    in property <int> preview-widest;
+    in property <image> preview-image;
+    property <bool> preview-shown: preview-open && results.length > 0 && query != "";
 
     public function focus-input() {
         input.focus();
@@ -89,6 +100,7 @@ export component SearchWindow inherits Window {
 
     property <length> bar-h: 52 * Theme.px;
     property <length> row-h: 40 * Theme.px;
+    property <length> most-h: 8 * row-h + 2 * list-pad;
     property <length> list-pad: 6px;
     property <int> visible-rows: min(results.length, 8);
     property <length> list-h: results.length == 0 ? 0px : visible-rows * row-h + 2 * list-pad;
@@ -98,8 +110,8 @@ export component SearchWindow inherits Window {
     no-frame: true;
     always-on-top: true;
     background: transparent;
-    width: 600 * Theme.px;
-    height: results.length == 0 ? bar-h : bar-h + 1px + list-h;
+    width: (preview-open ? 980 : 600) * Theme.px;
+    height: results.length == 0 ? bar-h : bar-h + 1px + (preview-shown ? most-h : list-h);
 
     Rectangle {
         background: !Theme.glass ? Theme.base : Theme.dark ? Theme.ink(0.02) : Theme.base.with-alpha(0.7);
@@ -109,6 +121,10 @@ export component SearchWindow inherits Window {
         capture-key-pressed(event) => {
             if (event.text == Key.Escape) {
                 root.dismiss();
+                return accept;
+            }
+            if (event.text == "p" && event.modifiers.control) {
+                root.toggle-preview();
                 return accept;
             }
             if (event.text == "," && event.modifiers.control) {
@@ -183,6 +199,10 @@ export component SearchWindow inherits Window {
                     color: Theme.ink(0.35);
                     vertical-alignment: center;
                 }
+                VerticalLayout {
+                    alignment: center;
+                    ToolButton { label: "Preview, Ctrl+P"; glyph: "\u{e8a1}"; opacity: root.preview-open ? 1 : 0.5; clicked => { root.toggle-preview(); } }
+                }
             }
 
             if results.length > 0: Rectangle {
@@ -190,18 +210,46 @@ export component SearchWindow inherits Window {
                 background: Theme.ink(0.08);
             }
 
-            list := Flickable {
-                height: list-h;
-                content-height: results.length * row-h + 2 * list-pad;
+            HorizontalLayout {
+                alignment: start;
+                height: preview-shown ? most-h : list-h;
+                list := Flickable {
+                    width: 600 * Theme.px;
+                    height: list-h;
+                    content-height: results.length * row-h + 2 * list-pad;
 
-                VerticalLayout {
-                    padding: list-pad;
-                    for item[i] in root.results: ResultRow {
-                        item: item;
-                        selected: i == root.selected;
-                        clicked => {
-                            root.selected = i;
-                            root.activate(i, false, false, false);
+                    VerticalLayout {
+                        padding: list-pad;
+                        for item[i] in root.results: ResultRow {
+                            item: item;
+                            selected: i == root.selected;
+                            clicked => {
+                                root.selected = i;
+                                root.activate(i, false, false, false);
+                            }
+                        }
+                    }
+                }
+                if root.preview-shown: Rectangle {
+                    width: 380 * Theme.px;
+                    height: most-h;
+                    Rectangle { x: 0; width: 1px; background: Theme.ink(0.08); }
+                    VerticalLayout {
+                        padding: 14px;
+                        spacing: 8px;
+                        Text { text: root.preview-title; color: Theme.ink(0.92); font-size: 13 * Theme.px; overflow: elide; }
+                        Text { text: root.preview-info; color: Theme.ink(0.5); font-size: 11 * Theme.px; overflow: elide; }
+                        Rectangle {
+                            vertical-stretch: 1;
+                            clip: true;
+                            if root.preview-text != "": LongText { text: root.preview-text; }
+                            if root.preview-code.length > 0: CodeView { lines: root.preview-code; widest: root.preview-widest; }
+                            if root.preview-text == "" && root.preview-code.length == 0: Image {
+                                source: root.preview-image;
+                                width: min(parent.width, root.preview-image.width * 1phx);
+                                height: min(parent.height, root.preview-image.height * 1phx);
+                                image-fit: contain;
+                            }
                         }
                     }
                 }
@@ -210,6 +258,7 @@ export component SearchWindow inherits Window {
     }
 
     changed selected => {
+        root.selection-changed();
         if (selected * row-h < -list.content-y) {
             list.content-y = -selected * row-h;
         } else if ((selected + 1) * row-h + 2 * list-pad > -list.content-y + list.height) {

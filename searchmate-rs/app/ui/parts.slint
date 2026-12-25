@@ -1,3 +1,4 @@
+import { ListView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 
 export component Glyph inherits Text {
@@ -96,4 +97,31 @@ export component TextButton inherits Rectangle {
         Text { text: root.text; color: root.primary ? #06281c : Theme.ink(0.87); horizontal-alignment: center; vertical-alignment: center; }
     }
     touch := TouchArea { enabled: root.enabled; clicked => { root.clicked(); } }
+}
+
+export struct Span { text: string, color: color }
+
+export component CodeView inherits ListView {
+    in property <[[Span]]> lines;
+    in property <int> widest;
+    content-width: max(self.visible-width, root.widest * 7.1 * Theme.px + 60px);
+    for line[i] in root.lines: HorizontalLayout {
+        height: 17 * Theme.px;
+        Text { width: 46 * Theme.px; text: i + 1; color: Theme.ink(0.25); font-family: "Cascadia Mono"; font-size: 12 * Theme.px; }
+        for span in line: Text { text: span.text; color: span.color; font-family: "Cascadia Mono"; font-size: 12 * Theme.px; wrap: no-wrap; }
+        Rectangle { horizontal-stretch: 1; }
+    }
+}
+
+export component LongText inherits Flickable {
+    in property <string> text;
+    content-height: body.preferred-height;
+    body := Text {
+        width: parent.width;
+        text: root.text;
+        color: Theme.ink(0.82);
+        font-family: "Cascadia Mono";
+        font-size: 12 * Theme.px;
+        wrap: word-wrap;
+    }
 }

@@ -14,7 +14,7 @@ const TICK: Duration = Duration::from_millis(250);
 /// Offline, or stored online only: reading the file would start a download.
 const NOT_ON_DISK: u32 = 0x1000 | 0x40_0000;
 
-enum Content {
+pub enum Content {
     Text(String),
     Code(Vec<highlight::Spans>),
     Pages(u32, Option<searchmate_core::icon::Rgba>),
@@ -95,13 +95,9 @@ impl App {
     }
 
     fn show_code(&self, lines: Vec<highlight::Spans>) {
-        let widest = lines.iter().map(|l| l.iter().map(|s| s.0.chars().count()).sum::<usize>()).max().unwrap_or(0);
-        let model = |line: highlight::Spans| {
-            let spans: Vec<Span> = line.into_iter().map(|(text, color)| Span { text: text.into(), color }).collect();
-            ModelRc::new(VecModel::from(spans))
-        };
-        self.ui.set_preview_widest(widest as i32);
-        self.ui.set_preview_code(ModelRc::new(VecModel::from(lines.into_iter().map(model).collect::<Vec<_>>())));
+        let (widest, code) = code_model(lines);
+        self.ui.set_preview_widest(widest);
+        self.ui.set_preview_code(code);
     }
 
     pub fn turn_page(&self, by: i32) {
@@ -179,7 +175,16 @@ impl App {
     }
 }
 
-fn read(path: &Path) -> Content {
+pub fn code_model(lines: Vec<highlight::Spans>) -> (i32, ModelRc<ModelRc<Span>>) {
+    let widest = lines.iter().map(|l| l.iter().map(|s| s.0.chars().count()).sum::<usize>()).max().unwrap_or(0);
+    let model = |line: highlight::Spans| {
+        let spans: Vec<Span> = line.into_iter().map(|(text, color)| Span { text: text.into(), color }).collect();
+        ModelRc::new(VecModel::from(spans))
+    };
+    (widest as i32, ModelRc::new(VecModel::from(lines.into_iter().map(model).collect::<Vec<_>>())))
+}
+
+pub fn read(path: &Path) -> Content {
     if extension(path) == "pdf" && on_disk(path) {
         if let Ok(pdf) = Pdf::open(path) {
             return Content::Pages(pdf.pages(), pdf.page(0, PAGE_PX));
@@ -194,7 +199,7 @@ fn read(path: &Path) -> Content {
     }
 }
 
-fn describe(path: &Path) -> String {
+pub fn describe(path: &Path) -> String {
     let Ok(meta) = path.metadata() else { return String::new() };
     let what = if meta.is_dir() {
         std::fs::read_dir(path).map(|d| crate::count(d.count(), "item")).unwrap_or_default()
