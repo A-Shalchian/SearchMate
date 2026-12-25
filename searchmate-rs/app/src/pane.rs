@@ -1,3 +1,4 @@
+use crate::drives::{self, Scope};
 use crate::files::Job;
 use crate::listing::{self, Item, SortBy};
 use crate::pane_ui::PaneUi;
@@ -42,11 +43,11 @@ pub struct Pane {
     pub active: Cell<usize>,
     pub listing: RefCell<Rc<Vec<Item>>>,
     pub query: RefCell<String>,
-    pub whole_drive: Cell<bool>,
+    pub scope: Cell<Scope>,
     pub index: RefCell<Option<Arc<Index>>>,
     pub renaming: RefCell<Option<PathBuf>>,
     pub after_load: RefCell<Option<String>>,
-    status: RefCell<String>,
+    pub status: RefCell<String>,
     sort: Cell<(SortBy, bool)>,
     show_hidden: Cell<bool>,
     load_id: Cell<u64>,
@@ -98,7 +99,7 @@ impl Pane {
             tabs: RefCell::new(tabs.into_iter().map(Tab::new).collect()),
             listing: RefCell::default(),
             query: RefCell::default(),
-            whole_drive: Cell::new(false),
+            scope: Cell::default(),
             index: RefCell::default(),
             renaming: RefCell::default(),
             after_load: RefCell::default(),
@@ -226,9 +227,13 @@ impl Pane {
         win.set_query(self.query.borrow().as_str().into());
         win.set_status(self.status.borrow().as_str().into());
         win.set_branch(self.branch.borrow().as_str().into());
-        let drive = self.whole_drive.get().then(|| drive_letter(&tab.path)).flatten().map(|d| format!("Drive {d}:"));
-        win.set_search_in(drive.clone().unwrap_or_else(|| tab.title()).into());
-        win.set_scope(drive.unwrap_or_else(|| "This folder".into()).into());
+        let (scope, place) = match (self.scope.get(), drive_letter(&tab.path)) {
+            (Scope::Mine, _) => ("My files".to_owned(), "my files".to_owned()),
+            (Scope::Drive, Some(d)) => (format!("Drive {d}:"), format!("Drive {d}:")),
+            _ => ("This folder".to_owned(), tab.title()),
+        };
+        win.set_search_in(place.into());
+        win.set_scope(scope.into());
     }
 
     pub fn load(&self, reveal: Reveal, only_if_changed: bool) {
@@ -675,6 +680,9 @@ impl Pane {
             self.note(if color.is_some() { count(paths.len(), "tagged item") } else { "Colors: red, orange, yellow, green, blue, purple".into() });
             return self.show_paths(paths);
         }
+        if self.scope.get() == Scope::Mine {
+            return self.search_my_files();
+        }
         if is_away(&self.path()) {
             let terms: Vec<String> = self.query.borrow().to_lowercase().split_whitespace().map(str::to_owned).collect();
             let fits = |i: &&Item| searchmate_core::score_name(&i.name.to_lowercase(), &terms) > 0;
@@ -682,7 +690,7 @@ impl Pane {
             self.note(format!("{} in this folder", count(items.len(), "result")));
             return self.show_results(items);
         }
-        let drive = self.whole_drive.get().then(|| drive_letter(&self.path())).flatten();
+        let drive = Some(self.scope.get()).filter(|s| *s == Scope::Drive).and_then(|_| drive_letter(&self.path()));
         let index = match drive {
             Some(letter) => app().drive_index(letter),
             None => self.index.borrow().clone(),
@@ -698,6 +706,19 @@ impl Pane {
             return;
         };
         self.search_index(index, Query::parse(&self.query.borrow()));
+    }
+
+    fn search_my_files(&self) {
+        let (query, side) = (self.query.borrow().clone(), self.side);
+        std::thread::spawn(move || {
+            let index = drives::my_files(&query);
+            on_ui_thread(move |app| {
+                let pane = &app.panes[side];
+                if pane.scope.get() == Scope::Mine && *pane.query.borrow() == query {
+                    pane.search_index(index, Query::parse(&query));
+                }
+            });
+        });
     }
 
     fn start_index(&self) {

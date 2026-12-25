@@ -416,8 +416,12 @@ fn browse_tabs_search_and_sleep() {
             press(&a, &[], c);
         }
         assert_eq!(names(&a), ["report.exe"], "drive search finds files outside this folder");
-        a.command("scope");
+        unsafe { std::env::set_var("SEARCHMATE_ROOTS", r.join("alpha")) };
+        a.command("scope-mine");
         assert!(a.drives.ready.borrow().is_empty());
+        assert_eq!(a.ui.get_scope(), "My files");
+        until("search in my files", || a.pane().status.borrow().contains(" in ") && names(&a).is_empty()).await;
+        a.command("scope-folder");
         until("folder search again", || names(&a).is_empty()).await;
         press(&a, &[], Key::Escape);
 

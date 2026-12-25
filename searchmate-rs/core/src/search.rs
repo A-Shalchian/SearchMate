@@ -1,5 +1,7 @@
 use crate::index::Index;
+use crate::query::Query;
 use rayon::prelude::*;
+use std::os::windows::fs::MetadataExt;
 
 #[derive(Clone, Debug)]
 pub struct Hit {
@@ -42,6 +44,23 @@ pub fn search_where(index: &Index, query: &str, max: usize, fits: impl Fn(&str, 
             Hit { name: index.name(e).to_owned(), path: index.path(e), is_dir: e.is_dir, score }
         })
         .collect()
+}
+
+/// For the search bar, with the same filters as in the file explorer except `text:`, which takes too long while typing.
+pub fn search_query(index: &Index, query: &str, max: usize, only_folders: bool) -> Vec<Hit> {
+    const MOST_READ: usize = 5000;
+    let query = Query::parse(query);
+    if query.is_empty() || query.text.is_some() {
+        return Vec::new();
+    }
+    let fits = |name: &str, is_dir: bool| (is_dir || !only_folders) && query.fits_name(name, is_dir);
+    if !query.needs_disk() {
+        return search_where(index, &query.names, max, fits);
+    }
+    let on_disk = |hit: &Hit| std::fs::metadata(&hit.path).is_ok_and(|m| query.fits_disk(m.file_size(), m.last_write_time()));
+    let mut hits: Vec<Hit> = search_where(index, &query.names, MOST_READ, fits).into_par_iter().filter(on_disk).collect();
+    hits.truncate(max);
+    hits
 }
 
 /// How well a lowercase name fits all of the lowercase words. 0 means it does not.

@@ -1,7 +1,7 @@
 use crate::{App, count, on_ui_thread};
 use searchmate_core::drive::Helper;
 use searchmate_core::index::Filter;
-use searchmate_core::{Index, metrics};
+use searchmate_core::{Index, metrics, share};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::io::ErrorKind;
@@ -15,6 +15,35 @@ const SLOW_MAX_AGE: Duration = Duration::from_secs(600);
 
 /// Kept open, so Windows asks for permission once and not at every search.
 static HELPER: Mutex<Option<Helper>> = Mutex::new(None);
+
+#[derive(Clone, Copy, PartialEq, Default)]
+pub enum Scope {
+    #[default]
+    Folder,
+    /// The folders from the settings, the same ones as in the search bar.
+    Mine,
+    Drive,
+}
+
+/// Our own copy of the search bar's index, only for when no search bar is running.
+static MINE: Mutex<Option<(Arc<Index>, Instant)>> = Mutex::new(None);
+
+/// Slow the first time when no search bar is running, so call it on a thread of its own.
+pub fn my_files(query: &str) -> Arc<Index> {
+    if let Some(found) = share::ask(query).ok().filter(|_| !cfg!(test)) {
+        *MINE.lock().unwrap() = None;
+        return Arc::new(found);
+    }
+    let mut mine = MINE.lock().unwrap();
+    match &*mine {
+        Some((index, built)) if built.elapsed() < FAST_MAX_AGE => index.clone(),
+        _ => {
+            let index = Arc::new(Index::of_settings(&AtomicBool::new(false)));
+            *mine = Some((index.clone(), Instant::now()));
+            index
+        }
+    }
+}
 
 pub struct Ready {
     pub index: Arc<Index>,
@@ -30,21 +59,30 @@ pub struct Drives {
 }
 
 impl App {
-    pub fn toggle_scope(&self) {
+    pub fn toggle_drive_scope(&self) {
+        let whole = self.pane().scope.get() == Scope::Drive;
+        self.set_scope(if whole { Scope::Folder } else { Scope::Drive });
+    }
+
+    pub fn set_scope(&self, scope: Scope) {
         let pane = self.pane();
-        let whole = !pane.whole_drive.get();
-        let Some(letter) = crate::pane::drive_letter(&pane.path()) else {
+        let letter = crate::pane::drive_letter(&pane.path());
+        if scope == Scope::Drive && letter.is_none() {
             return pane.note("Whole-drive search works only on drives with a letter");
-        };
-        pane.whole_drive.set(whole);
+        }
+        pane.scope.set(scope);
         pane.update_chrome();
-        if whole {
+        if let Some(letter) = letter.filter(|_| scope == Scope::Drive) {
             self.drives.refused.set(false);
             if self.drive_index(letter).is_none() {
                 pane.note(format!("Reading drive {letter}:\u{2026}"));
             }
-        } else if self.panes.iter().all(|p| !p.whole_drive.get()) {
+        }
+        if self.panes.iter().all(|p| p.scope.get() != Scope::Drive) {
             self.drop_drives();
+        }
+        if self.panes.iter().all(|p| p.scope.get() != Scope::Mine) {
+            *MINE.lock().unwrap() = None;
         }
         if pane.searching() {
             pane.run_search();
@@ -96,7 +134,7 @@ impl App {
                 if !first {
                     return;
                 }
-                for pane in app.panes.iter().filter(|p| p.whole_drive.get()) {
+                for pane in app.panes.iter().filter(|p| p.scope.get() == Scope::Drive) {
                     if pane.searching() {
                         pane.run_search();
                     } else if fast {

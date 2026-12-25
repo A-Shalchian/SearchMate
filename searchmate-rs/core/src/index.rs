@@ -37,6 +37,8 @@ pub struct Index {
     dirs: Vec<Box<str>>,
     text: String,
     pub build_time: Duration,
+    /// For a part of a bigger index, how many entries that one has.
+    searched: Option<usize>,
 }
 
 #[derive(Clone, Copy)]
@@ -93,6 +95,30 @@ impl Index {
         index.text.shrink_to_fit();
         index.build_time = start.elapsed();
         index
+    }
+
+    pub fn from_paths<'a>(paths: impl Iterator<Item = (&'a str, bool)>, searched: usize) -> Index {
+        let mut index = Index { searched: Some(searched), ..Index::default() };
+        let mut dirs: HashMap<&str, u32> = HashMap::new();
+        for (path, is_dir) in paths {
+            let Some((dir, name)) = path.rsplit_once('\\') else { continue };
+            let id = *dirs.entry(dir).or_insert_with(|| {
+                index.dirs.push(if dir.ends_with(':') { format!("{dir}\\").into() } else { dir.into() });
+                index.dirs.len() as u32 - 1
+            });
+            index.push(id, name, is_dir);
+        }
+        index
+    }
+
+    /// Built once and not watched, for when no search bar is running.
+    pub fn of_settings(cancel: &AtomicBool) -> Index {
+        let config = config::load();
+        Self::build_without(&roots_from(&config), Filter::UserFiles, &config.excludes, cancel)
+    }
+
+    pub fn files(&self) -> usize {
+        self.searched.unwrap_or(self.entries.len())
     }
 
     pub fn name(&self, e: &Entry) -> &str {

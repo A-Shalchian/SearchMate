@@ -66,7 +66,7 @@ impl Pane {
         let started = Instant::now();
         if !query.needs_disk() && query.text.is_none() {
             let items: Vec<Item> = candidates(&index, &query, MAX_RESULTS).into_iter().map(item).collect();
-            self.say_found(items.len(), index.entries.len(), started.elapsed());
+            self.say_found(items.len(), index.files(), started.elapsed());
             return self.show_results(items);
         }
         let cancel = Arc::new(AtomicBool::new(false));
@@ -77,7 +77,7 @@ impl Pane {
         let side = self.side;
         std::thread::spawn(move || {
             let hits = candidates(&index, &query, usize::MAX);
-            let files = index.entries.len();
+            let files = index.files();
             drop(index);
             let limit = if query.text.is_some() { usize::MAX } else { MAX_RESULTS };
             let items = if query.needs_disk() {

@@ -660,7 +660,20 @@ export component Explorer inherits Window {
                     }
                     ToolButton { glyph: "\u{e756}"; clicked => { root.command("palette"); } }
                     ToolButton { glyph: "\u{e713}"; clicked => { root.command("settings"); } }
-                    TextButton { width: 96 * Theme.px; height: 32px; text: root.scope; clicked => { root.command("scope"); } }
+                    scope-button := TextButton {
+                        width: 96 * Theme.px;
+                        height: 32px;
+                        text: root.scope;
+                        clicked => { scope-menu.show({ x: 0px, y: 34px }); }
+                        scope-menu := ContextMenuArea {
+                            enabled: false;
+                            Menu {
+                                MenuItem { title: "This folder"; checkable: true; checked: root.scope == "This folder"; activated => { root.command("scope-folder"); } }
+                                MenuItem { title: "My files, like the search bar"; checkable: true; checked: root.scope == "My files"; activated => { root.command("scope-mine"); } }
+                                MenuItem { title: "Whole drive\u{9}Ctrl+Shift+F"; checkable: true; checked: root.scope != "This folder" && root.scope != "My files"; activated => { root.command("scope-drive"); } }
+                            }
+                        }
+                    }
                 }
             }
 

@@ -38,6 +38,7 @@ const COMMANDS: &[(&str, &str, &str)] = &[
     ("Show hidden files", "Ctrl+H", "hidden"),
     ("Search inside files", "text:", "search-inside"),
     ("Search the whole drive", "Ctrl+Shift+F", "scope"),
+    ("Search my files", "", "scope-mine"),
     ("Disk space map", "", "map"),
     ("Find duplicate files", "", "duplicates"),
     ("Compare the two panes", "", "compare"),

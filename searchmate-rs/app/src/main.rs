@@ -25,6 +25,7 @@ mod space_map;
 mod tab;
 
 use pane::{Pane, Reveal, Step};
+use drives::Scope;
 use searchmate_core::fileops::Mode;
 use searchmate_core::inbox::{self, Ask, Inbox, Start};
 use searchmate_core::{actions, inside, dragdrop, drive, glass, icon::Rgba, idle, metrics, shell, system, verbs, winmenu};
@@ -321,7 +322,10 @@ impl App {
             "select-all" => pane.select_all(),
             "split" => self.toggle_split(),
             "folder-sizes" => self.toggle_sizes(),
-            "scope" => self.toggle_scope(),
+            "scope" => self.toggle_drive_scope(),
+            "scope-folder" => self.set_scope(Scope::Folder),
+            "scope-mine" => self.set_scope(Scope::Mine),
+            "scope-drive" => self.set_scope(Scope::Drive),
             "preview" => self.toggle_preview(),
             "zip" => self.zip(),
             "unzip" => self.unzip(),

@@ -25,6 +25,7 @@ pub mod play;
 pub mod query;
 pub mod search;
 pub mod sftp;
+pub mod share;
 pub mod shell;
 pub mod single;
 pub mod sizes;
@@ -42,7 +43,7 @@ pub mod winmenu;
 pub const NAME: &str = "SearchMate";
 
 pub use index::{Entry, Index, IndexHandle};
-pub use search::{score as score_name, search, search_where, Hit};
+pub use search::{score as score_name, search, search_query, search_where, Hit};
 
 pub fn file_badge(name: &str, is_dir: bool) -> (&'static str, [u8; 3]) {
     if is_dir {

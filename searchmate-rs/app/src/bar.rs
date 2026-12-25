@@ -1,6 +1,6 @@
 use searchmate_core::tray::{self, Tray, TrayCommand};
 use searchmate_core::update::{self, Update};
-use searchmate_core::{actions::Action, config, file_badge, glass, handover, hotkey, idle, metrics, shell, search, search_where, single, system, win_e, Hit, IndexHandle};
+use searchmate_core::{actions::Action, config, file_badge, glass, handover, hotkey, idle, metrics, shell, search_query, share, single, system, win_e, Hit, IndexHandle};
 use crate::look::{self, Look};
 use crate::preview::{self, Content};
 use crate::rows;
@@ -355,10 +355,7 @@ fn find(ui: &SearchWindow, keep_selected: bool) {
         show_preview(ui);
         return ui.set_results(ModelRc::new(VecModel::from(recent_items())));
     }
-    let found = match CONFIG.with_borrow(|c| c.only_folders) {
-        true => search_where(&index, &query, MAX_RESULTS, |_, is_dir| is_dir),
-        false => search(&index, &query, MAX_RESULTS),
-    };
+    let found = search_query(&index, &query, MAX_RESULTS, CONFIG.with_borrow(|c| c.only_folders));
     let files: Vec<ResultItem> = found.iter().map(to_item).collect();
     let apps = APPS.with_borrow(|apps| apps::find(apps, &query, MAX_APPS).into_iter().map(app_item).collect::<Vec<_>>());
     let (hits, items): (Vec<Hit>, Vec<ResultItem>) = apps.into_iter().chain(found.into_iter().zip(files)).unzip();
@@ -414,6 +411,8 @@ pub fn run(hidden: bool) -> Result<(), slint::PlatformError> {
     index.on_outdated(move || drop(weak.upgrade_in_event_loop(|ui| changed_soon(&ui))));
 
     start_indexing(&index, ui.as_weak());
+    let weak = ui.as_weak();
+    share::serve(index.clone(), move || drop(weak.upgrade_in_event_loop(|ui| idle_soon(&ui))));
     refresh_apps(&ui);
 
     let weak = ui.as_weak();
