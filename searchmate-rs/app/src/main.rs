@@ -18,6 +18,7 @@ mod remote;
 mod report;
 mod rows;
 mod settings;
+mod smooth;
 mod settings_window;
 #[cfg(feature = "shots")]
 mod shots;
@@ -916,6 +917,7 @@ fn explorer(args: &[String]) -> Result<(), slint::PlatformError> {
     app.restyle();
     *app.inbox.borrow_mut() = inbox;
     let styled = Cell::new(false);
+    let wheel = smooth::Wheel::default();
     app.ui.window().on_winit_window_event(move |window, event| {
         if !styled.replace(true) {
             look::Look::now().dress(&window.window_handle());
@@ -933,7 +935,7 @@ fn explorer(args: &[String]) -> Result<(), slint::PlatformError> {
         }
         let mut handled = false;
         with_app(|a| {
-            handled = a.zoom(event);
+            handled = a.zoom(event) || wheel.takes(window, event, &a.ui.as_weak());
             a.window_event(event);
         });
         if handled { EventResult::PreventDefault } else { EventResult::Propagate }

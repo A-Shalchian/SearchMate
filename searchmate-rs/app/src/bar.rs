@@ -2,6 +2,7 @@ use searchmate_core::tray::{self, Tray, TrayCommand};
 use searchmate_core::update::{self, Update};
 use searchmate_core::{actions::Action, config, file_badge, glass, handover, hotkey, idle, metrics, shell, search_query, share, single, system, win_e, Hit, IndexHandle};
 use crate::look::{self, Look};
+use crate::smooth::Wheel;
 use crate::preview::{self, Content};
 use crate::rows;
 use crate::{ResultItem, SearchWindow, Theme};
@@ -477,7 +478,11 @@ pub fn run(hidden: bool) -> Result<(), slint::PlatformError> {
 
     let glass_applied = Cell::new(false);
     let weak = ui.as_weak();
+    let wheel = Wheel::default();
     ui.window().on_winit_window_event(move |win, ev| {
+        if wheel.takes(win, ev, &weak) {
+            return EventResult::PreventDefault;
+        }
         if !glass_applied.replace(true) {
             Look::now().dress(&win.window_handle());
             glass::sharp_icon(&win.window_handle(), glass::SEARCH_ICON);

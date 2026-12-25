@@ -1,4 +1,5 @@
 use crate::look::{self, Look};
+use crate::smooth::Wheel;
 use crate::{SettingsWindow, Theme};
 use searchmate_core::config::{self, Config, TEXT_SIZES};
 use searchmate_core::inbox::{self, Ask, Start};
@@ -44,7 +45,11 @@ pub fn run() -> Result<(), slint::PlatformError> {
     refresh(&ui);
     let _watch = look::on_change(|| with_window(refresh));
     let styled = Cell::new(false);
+    let (wheel, weak) = (Wheel::default(), ui.as_weak());
     ui.window().on_winit_window_event(move |window, event| {
+        if wheel.takes(window, event, &weak) {
+            return EventResult::PreventDefault;
+        }
         if !styled.replace(true) {
             glass::sharp_icon(&window.window_handle(), glass::SEARCH_ICON);
             Look::now().dress(&window.window_handle());
