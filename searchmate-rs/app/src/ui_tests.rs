@@ -372,6 +372,12 @@ fn browse_tabs_search_and_sleep() {
         a.command("folder-sizes");
         until("folder sizes off", || a.pane().rows.items()[0].size == 0).await;
 
+        let places = || a.ui.get_places().iter().collect::<Vec<_>>();
+        assert!(places()[0].group == "Pinned" && places()[0].path.is_empty(), "an empty Pinned group says how to fill it");
+        let spot = |group: &str| places().iter().position(|p| p.group == group);
+        assert!(spot("Folders") < spot("Recent"), "folders stay in place while Recent changes");
+        assert_eq!(places()[spot("Recent").unwrap()].path, r.to_string_lossy().as_ref());
+
         let tip = a.ui.global::<Tip>();
         point(&a, 104.0, 62.0);
         assert!(!tip.get_shown());

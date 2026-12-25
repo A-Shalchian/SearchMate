@@ -203,6 +203,7 @@ impl Pane {
             self.ui.focus_list();
         }
         app().remember_folder(self.path());
+        app().used(self.path());
         app().save_soon();
     }
 
@@ -510,7 +511,7 @@ impl Pane {
                     match is_dir {
                         true => self.new_tab(path),
                         false if is_away(&path) => app().start(Job::Fetch(path)),
-                        false => actions::open(&path.to_string_lossy()),
+                        false => open_file(path),
                     }
                 }
             }
@@ -522,7 +523,7 @@ impl Pane {
         match self.rows.items()[row].is_dir {
             true => self.go(path),
             false if is_away(&path) => app().start(Job::Fetch(path)),
-            false => actions::open(&path.to_string_lossy()),
+            false => open_file(path),
         }
     }
 
@@ -892,6 +893,11 @@ pub enum Step {
     PageUp,
     Home,
     End,
+}
+
+fn open_file(path: PathBuf) {
+    actions::open(&path.to_string_lossy());
+    app().used(path);
 }
 
 fn short(name: &str, most: usize) -> String {

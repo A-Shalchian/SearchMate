@@ -267,6 +267,38 @@ impl App {
         self.save_soon();
     }
 
+    pub fn used(&self, path: PathBuf) {
+        if !remote::is_away(&path) && self.settings.borrow_mut().use_now(path) {
+            self.load_places();
+            self.save_soon();
+        }
+    }
+
+    fn forget(&self, i: usize) {
+        let Some(path) = self.places.borrow().get(i).cloned() else { return };
+        self.settings.borrow_mut().used.retain(|p| *p != path);
+        self.load_places();
+        self.save_soon();
+    }
+
+    fn open_place(&self, i: usize, in_tab: bool) {
+        let Some((place, path)) = self.ui.get_places().row_data(i).zip(self.places.borrow().get(i).cloned()) else { return };
+        match () {
+            () if place.path.is_empty() => {
+                let here = self.pane().path();
+                self.settings.borrow_mut().pins.push(here);
+                self.load_places();
+                self.save_soon();
+            }
+            () if place.file => {
+                actions::open(&path.to_string_lossy());
+                self.used(path);
+            }
+            () if in_tab => self.pane().new_tab(path),
+            () => self.pane().go(path),
+        }
+    }
+
     fn fold(&self, group: &str) {
         let mut settings = self.settings.borrow_mut();
         let was = settings.folded.len();
@@ -656,19 +688,29 @@ impl App {
     }
 
     fn load_places(&self) {
-        let pins = self.settings.borrow().pins.clone();
+        const MAX_USED: usize = 5;
+        let Settings { pins, used, .. } = self.settings.borrow().clone();
         let phones = self.phones.borrow().clone();
         std::thread::spawn(move || {
             shell::init_thread();
             let icon = |path: &Path| shell::path_icon(&path.to_string_lossy());
             let mut found: Vec<Found> = Vec::new();
-            for path in pins {
-                found.push(Found { group: "Pinned", label: tab::title(&path), icon: icon(&path), path, detail: String::new(), used: 0.0 });
+            let plain = |group, label: String, path: PathBuf| Found { group, label, icon: icon(&path), path, detail: String::new(), used: 0.0, file: false };
+            if pins.is_empty() {
+                found.push(Found { icon: None, ..plain("Pinned", "Pin this folder".into(), PathBuf::new()) });
             }
-            let home = dirs::home_dir().map(|path| ("Home", path));
-            for (label, path) in home.into_iter().chain(places::folders()) {
-                found.push(Found { group: "Folders", label: label.into(), icon: icon(&path), path, detail: String::new(), used: 0.0 });
-            }
+            let standard = dirs::home_dir().map(|path| ("Home", path)).into_iter().chain(places::folders());
+            let folders: Vec<Found> = standard.map(|(name, path)| plain("Folders", name.into(), path)).collect();
+            let shown = |path: &Path| path.parent().is_none() || pins.iter().any(|p| p == path) || folders.iter().any(|f| f.path == path);
+            let recent: Vec<Found> = used
+                .into_iter()
+                .filter(|path| !shown(path) && !places::is_left_over(path) && path.exists())
+                .take(MAX_USED)
+                .map(|path| Found { file: path.is_file(), ..plain("Recent", tab::title(&path), path) })
+                .collect();
+            found.extend(pins.iter().map(|path| plain("Pinned", tab::title(path), path.clone())));
+            found.extend(folders);
+            found.extend(recent);
             for d in shell::drives() {
                 let (detail, used) = if d.total > 0 {
                     let free = format!("{} free of {}", shell::format_size(d.free), shell::format_size(d.total));
@@ -677,11 +719,11 @@ impl App {
                     (String::new(), 0.0)
                 };
                 let path = PathBuf::from(d.root);
-                found.push(Found { group: "Drives", label: d.label, icon: icon(&path), path, detail, used });
+                found.push(Found { detail, used, ..plain("Drives", d.label, path) });
             }
             for name in phones {
                 let path = PathBuf::from(format!("phone:{name}"));
-                found.push(Found { group: "Phones", label: name, icon: None, path, detail: String::new(), used: 0.0 });
+                found.push(Found { icon: None, ..plain("Phones", name, path) });
             }
             on_ui_thread(move |app| {
                 let folded = app.settings.borrow().folded.clone();
@@ -694,11 +736,13 @@ impl App {
                         folded: folded.iter().any(|g| g == p.group),
                         label: p.label.as_str().into(),
                         path: remote::display(&p.path).into(),
-                        glyph: if searchmate_core::phone::is_phone(&p.path) { "\u{e8ea}" } else if remote::is_away(&p.path) { "\u{e968}" } else { "" }.into(),
+                        glyph: if p.path.as_os_str().is_empty() { "\u{e718}" } else if searchmate_core::phone::is_phone(&p.path) { "\u{e8ea}" } else if remote::is_away(&p.path) { "\u{e968}" } else { "" }.into(),
                         icon: p.icon.as_ref().map(rows::to_image).unwrap_or_default(),
                         detail: p.detail.as_str().into(),
                         used: p.used,
-                        pinned: p.group == "Pinned",
+                        pinned: p.group == "Pinned" && !p.path.as_os_str().is_empty(),
+                        recent: p.group == "Recent",
+                        file: p.file,
                     })
                     .collect();
                 app.ui.set_places(ModelRc::new(VecModel::from(items)));
@@ -715,6 +759,7 @@ struct Found {
     detail: String,
     used: f32,
     icon: Option<Rgba>,
+    file: bool,
 }
 
 fn count(n: usize, noun: &str) -> String {
@@ -808,16 +853,8 @@ fn build(settings: Settings, folder: Option<PathBuf>) -> Result<Rc<App>, slint::
     ui.on_open_block(|i| with_app(|a| a.open_block(i as usize)));
     ui.on_map_resized(|| with_app(|a| a.draw_map()));
     ui.on_bulk_changed(|| with_app(|a| a.bulk_changed()));
-    ui.on_open_place(|i, in_tab| {
-        with_app(|a| {
-            let path = a.places.borrow().get(i as usize).cloned();
-            match path {
-                Some(path) if in_tab => a.pane().new_tab(path),
-                Some(path) => a.pane().go(path),
-                None => {}
-            }
-        })
-    });
+    ui.on_open_place(|i, in_tab| with_app(|a| a.open_place(i as usize, in_tab)));
+    ui.on_forget(|i| with_app(|a| a.forget(i as usize)));
     ui.window().on_close_requested(|| {
         let mut busy = false;
         with_app(|a| {

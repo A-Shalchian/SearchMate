@@ -4,7 +4,7 @@ import { Glyph, ToolButton, Field, Overlay, TextButton, Span, CodeView, LongText
 
 export struct Row { name: string, icon: image, modified: string, size: string, selected: bool, cut: bool, mark: int, tag: int }
 export struct TabItem { title: string }
-export struct Place { group: string, first: bool, folded: bool, glyph: string, label: string, path: string, icon: image, detail: string, used: float, pinned: bool }
+export struct Place { group: string, first: bool, folded: bool, glyph: string, label: string, path: string, icon: image, detail: string, used: float, pinned: bool, recent: bool, file: bool }
 export struct Change { from: string, to: string }
 export struct MapBlock { x: length, y: length, w: length, h: length, name: string, size: string, hue: float, inner: bool, folder: bool }
 export struct ReportRow { title: string, detail: string, header: bool, can-pick: bool, picked: bool }
@@ -557,6 +557,7 @@ export component Explorer inherits Window {
     callback open-place(int, bool);
     callback unpin(int);
     callback fold(string);
+    callback forget(int);
     callback bulk-changed();
     callback palette-changed(string);
     callback palette-run(int);
@@ -766,8 +767,9 @@ export component Explorer inherits Window {
                                         enabled: false;
                                         Menu {
                                             MenuItem { title: "Open"; activated => { root.open-place(i, false); } }
-                                            MenuItem { title: "Open in new tab"; activated => { root.open-place(i, true); } }
-                                            MenuItem { title: "Unpin"; enabled: place.pinned; activated => { root.unpin(i); } }
+                                            if !place.file: MenuItem { title: "Open in new tab"; activated => { root.open-place(i, true); } }
+                                            if place.pinned: MenuItem { title: "Unpin"; activated => { root.unpin(i); } }
+                                            if place.recent: MenuItem { title: "Remove from recent"; activated => { root.forget(i); } }
                                         }
                                     }
                                     place-touch := TouchArea {
@@ -781,7 +783,7 @@ export component Explorer inherits Window {
                                         clicked => { root.open-place(i, false); }
                                         pointer-event(e) => {
                                             if (e.kind == PointerEventKind.up && e.button == PointerEventButton.middle) { root.open-place(i, true); }
-                                            if (e.kind == PointerEventKind.down && e.button == PointerEventButton.right) { place-menu.show({ x: self.mouse-x, y: self.mouse-y }); }
+                                            if (e.kind == PointerEventKind.down && e.button == PointerEventButton.right && place.path != "") { place-menu.show({ x: self.mouse-x, y: self.mouse-y }); }
                                         }
                                     }
                                     HorizontalLayout {

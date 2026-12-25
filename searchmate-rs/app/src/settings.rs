@@ -13,6 +13,8 @@ pub struct Settings {
     pub active: [usize; 2],
     pub pins: Vec<PathBuf>,
     pub recent: Vec<PathBuf>,
+    /// Files and folders in the Recent group, newest first.
+    pub used: Vec<PathBuf>,
     /// Sidebar groups that are folded up.
     pub folded: Vec<String>,
     /// Folders with an order of their own, the last changed one at the end.
@@ -31,6 +33,17 @@ fn file() -> Option<PathBuf> {
 impl Settings {
     pub fn load() -> Settings {
         file().and_then(|f| std::fs::read_to_string(f).ok()).map(|text| Settings::parse(&text)).unwrap_or_default()
+    }
+
+    /// Says whether the list is different now.
+    pub fn use_now(&mut self, path: PathBuf) -> bool {
+        const MOST: usize = 30;
+        let old = self.used.clone();
+        // Folders that were only on the way to this one are not worth a place in the list.
+        self.used.retain(|p| !path.starts_with(p));
+        self.used.insert(0, path);
+        self.used.truncate(MOST);
+        self.used != old
     }
 
     pub fn sort(&self, folder: &Path) -> (SortBy, bool) {
@@ -70,6 +83,7 @@ impl Settings {
                 "pin" => s.pins.push(value.into()),
                 "recent" => s.recent.push(value.into()),
                 "sort" => s.sorts.extend(parse_sort(value)),
+                "used" => s.used.push(value.into()),
                 "folded" => s.folded.push(value.into()),
                 _ => {}
             }
@@ -82,7 +96,7 @@ impl Settings {
             "view={}\nsplit={}\nsizes={}\nleft-active={}\nright-active={}\n",
             self.view, self.split, self.sizes, self.active[0], self.active[1]
         );
-        for (key, paths) in [("left", &self.tabs[0]), ("right", &self.tabs[1]), ("pin", &self.pins), ("recent", &self.recent)] {
+        for (key, paths) in [("left", &self.tabs[0]), ("right", &self.tabs[1]), ("pin", &self.pins), ("recent", &self.recent), ("used", &self.used)] {
             for path in paths {
                 out += &format!("{key}={}\n", path.display());
             }
@@ -118,11 +132,22 @@ mod tests {
             active: [1, 0],
             pins: vec!["C:\\pin".into()],
             recent: vec!["C:\\seen".into()],
+            used: vec!["C:\\seen\\file.txt".into()],
             folded: vec!["Drives".into()],
             sorts: vec![("C:\\a,b".into(), (SortBy::Added, false))],
         };
         assert_eq!(Settings::parse(&s.to_text()), s);
         assert_eq!(Settings::parse("junk\nview=x\n"), Settings::default());
+    }
+
+    #[test]
+    fn recent_leaves_out_folders_on_the_way() {
+        let mut s = Settings::default();
+        for path in ["C:\\", "C:\\a", "D:\\x", "C:\\a\\b.txt"] {
+            assert!(s.use_now(path.into()));
+        }
+        assert_eq!(s.used, [PathBuf::from("C:\\a\\b.txt"), "D:\\x".into()]);
+        assert!(!s.use_now("C:\\a\\b.txt".into()));
     }
 
     #[test]

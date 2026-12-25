@@ -107,7 +107,7 @@ impl App {
             }
             return (!pane.searching()).then(|| (Spot::Folder(pane.side), pane.path()));
         }
-        let place = self.place_at(x, y)?;
+        let place = self.place_at(x, y).filter(|&i| self.ui.get_places().row_data(i).is_some_and(|p| !p.file && !p.path.is_empty()))?;
         Some((Spot::Place(place as i32), self.places.borrow().get(place)?.clone()))
     }
 
