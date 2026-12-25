@@ -15,6 +15,7 @@ const HOTKEY: &str = "ctrl+Space";
 const SECOND_HOTKEY: &str = "ctrl+shift+Space";
 const UPDATE_EVERY: Duration = Duration::from_secs(24 * 60 * 60);
 const MAX_RESULTS: usize = 100;
+const SETTLE: Duration = Duration::from_secs(1);
 const IDLE_DELAY: Duration = Duration::from_secs(2);
 
 thread_local! {
@@ -93,6 +94,7 @@ fn show(ui: &SearchWindow) {
     idle::leave();
     ui.set_query(SharedString::new());
     ui.set_results(ModelRc::default());
+    refresh_index(ui);
     let _ = ui.show();
     ui.invoke_focus_input();
     ui.window().with_winit_window(|w| w.focus_window());
@@ -112,6 +114,57 @@ fn idle_soon(ui: &SearchWindow) {
             idle::enter();
         }
     });
+}
+
+thread_local! {
+    static INDEX: IndexHandle = IndexHandle::default();
+    static HITS: RefCell<Vec<Hit>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Files changed on the disk since the last build. A hidden window waits until it is opened.
+fn refresh_index(ui: &SearchWindow) {
+    let Some(wait) = INDEX.with(IndexHandle::rebuild_in) else { return };
+    let weak = ui.as_weak();
+    slint::Timer::single_shot(wait, move || {
+        let index = INDEX.with(IndexHandle::clone);
+        if index.rebuild_in().is_none() {
+            return;
+        }
+        index.build_in_background(move |idx| {
+            metrics::report("index_ms", idx.build_time.as_millis());
+            let _ = weak.upgrade_in_event_loop(|ui| {
+                find(&ui, true);
+                changed_soon(&ui);
+                idle_soon(&ui);
+            });
+        });
+    });
+}
+
+/// Programs often write many files in a row, so this waits a moment for the last one.
+fn changed_soon(ui: &SearchWindow) {
+    let weak = ui.as_weak();
+    slint::Timer::single_shot(SETTLE, move || {
+        if let Some(ui) = weak.upgrade().filter(|ui| ui.window().is_visible()) {
+            refresh_index(&ui);
+        }
+    });
+}
+
+fn find(ui: &SearchWindow, keep_selected: bool) {
+    let found = search(&INDEX.with(IndexHandle::get), &ui.get_query(), MAX_RESULTS);
+    let items: Vec<ResultItem> = found.iter().map(to_item).collect();
+    let row = ui.get_selected() as usize;
+    let before = HITS.replace(found);
+    ui.set_results(ModelRc::new(VecModel::from(items)));
+    if keep_selected {
+        let row = before.get(row).and_then(|old| HITS.with_borrow(|hits| hits.iter().position(|h| h.path == old.path)));
+        ui.set_selected(row.unwrap_or(0) as i32);
+    }
+}
+
+fn path_at(row: i32) -> Option<String> {
+    HITS.with_borrow(|hits| hits.get(row as usize).map(|h| h.path.clone()))
 }
 
 fn start_indexing(index: &IndexHandle, weak: slint::Weak<SearchWindow>) {
@@ -161,35 +214,32 @@ fn main() -> Result<(), slint::PlatformError> {
 
     let ui = SearchWindow::new()?;
     *woken.lock().unwrap() = Some(ui.as_weak());
-    let index = IndexHandle::default();
-    let hits: Rc<RefCell<Vec<Hit>>> = Rc::default();
+    let index = INDEX.with(IndexHandle::clone);
+    let weak = ui.as_weak();
+    index.on_outdated(move || drop(weak.upgrade_in_event_loop(|ui| changed_soon(&ui))));
 
     start_indexing(&index, ui.as_weak());
 
-    let (idx, h, weak) = (index.clone(), hits.clone(), ui.as_weak());
-    ui.on_query_changed(move |q| {
-        let found = search(&idx.get(), &q, MAX_RESULTS);
-        let items: Vec<ResultItem> = found.iter().map(to_item).collect();
-        *h.borrow_mut() = found;
+    let weak = ui.as_weak();
+    ui.on_query_changed(move |_| {
         if let Some(ui) = weak.upgrade() {
-            ui.set_results(ModelRc::new(VecModel::from(items)));
+            find(&ui, false);
         }
     });
 
-    let (h, weak) = (hits.clone(), ui.as_weak());
+    let weak = ui.as_weak();
     ui.on_activate(move |i, ctrl, shift, alt| {
-        if let Some(hit) = h.borrow().get(i as usize) {
-            Action::from_mods(ctrl, shift, alt).run(&hit.path);
+        if let Some(path) = path_at(i) {
+            Action::from_mods(ctrl, shift, alt).run(&path);
         }
         if let Some(ui) = weak.upgrade() {
             hide(&ui);
         }
     });
 
-    let h = hits.clone();
-    ui.on_copy_path(move |i| {
-        if let Some(hit) = h.borrow().get(i as usize) {
-            Action::Copy.run(&hit.path);
+    ui.on_copy_path(|i| {
+        if let Some(path) = path_at(i) {
+            Action::Copy.run(&path);
         }
     });
 

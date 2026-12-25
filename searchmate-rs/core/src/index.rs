@@ -1,8 +1,9 @@
 use crate::config::{self, Old};
+use crate::watch::TreeWatch;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 
 const SKIP_DIRS: &[&str] = &[
@@ -232,23 +233,90 @@ fn keep(name: &str, is_dir: bool, filter: Filter) -> bool {
     }
 }
 
+type Told = Box<dyn Fn() + Send + Sync>;
+
+#[derive(Default)]
+struct Shared {
+    index: RwLock<Arc<Index>>,
+    outdated: AtomicBool,
+    building: AtomicBool,
+    built: Mutex<Option<Instant>>,
+    watches: Mutex<(Vec<PathBuf>, Vec<TreeWatch>)>,
+    on_outdated: Mutex<Option<Told>>,
+}
+
 #[derive(Clone, Default)]
-pub struct IndexHandle(Arc<RwLock<Arc<Index>>>);
+pub struct IndexHandle(Arc<Shared>);
 
 impl IndexHandle {
     pub fn get(&self) -> Arc<Index> {
-        self.0.read().unwrap().clone()
+        self.0.index.read().unwrap().clone()
+    }
+
+    /// Runs `told` once when files change on the disk, and again only after the next build.
+    pub fn on_outdated(&self, told: impl Fn() + Send + Sync + 'static) {
+        *self.0.on_outdated.lock().unwrap() = Some(Box::new(told));
+    }
+
+    /// How long to wait before building again, or nothing when the index is up to date.
+    /// A big index takes longer to build, so it is built less often.
+    pub fn rebuild_in(&self) -> Option<Duration> {
+        const SHARE: u32 = 10;
+        if !self.0.outdated.load(Ordering::Relaxed) || self.0.building.load(Ordering::Relaxed) {
+            return None;
+        }
+        let since = self.0.built.lock().unwrap().map_or(Duration::MAX, |at| at.elapsed());
+        Some((self.get().build_time * SHARE).saturating_sub(since))
     }
 
     pub fn build_in_background(&self, on_done: impl FnOnce(&Index) + Send + 'static) {
-        let slot = self.0.clone();
+        let shared = self.0.clone();
         std::thread::spawn(move || {
+            shared.building.store(true, Ordering::Relaxed);
             let old = config::old();
-            let idx = Arc::new(Index::build_without(&roots_from(&old), Filter::UserFiles, &old.excludes, &AtomicBool::new(false)));
-            *slot.write().unwrap() = idx.clone();
+            let roots = roots_from(&old);
+            watch(&shared, &roots, &old.excludes);
+            shared.outdated.store(false, Ordering::Relaxed);
+            let idx = Arc::new(Index::build_without(&roots, Filter::UserFiles, &old.excludes, &AtomicBool::new(false)));
+            *shared.index.write().unwrap() = idx.clone();
+            *shared.built.lock().unwrap() = Some(Instant::now());
+            shared.building.store(false, Ordering::Relaxed);
             on_done(&idx);
         });
     }
+}
+
+fn watch(shared: &Arc<Shared>, roots: &[PathBuf], excludes: &[String]) {
+    let mut watches = shared.watches.lock().unwrap();
+    if watches.0 == roots {
+        return;
+    }
+    watches.1 = roots
+        .iter()
+        .map(|root| {
+            let (weak, root, excludes) = (Arc::downgrade(shared), root.clone(), excludes.to_vec());
+            TreeWatch::new(root.clone(), move |paths| {
+                let Some(shared) = weak.upgrade() else { return };
+                let matters = paths.is_empty() || paths.iter().any(|p| is_indexed(&root, p, &excludes));
+                if matters && !shared.outdated.swap(true, Ordering::Relaxed) {
+                    if let Some(told) = &*shared.on_outdated.lock().unwrap() {
+                        told();
+                    }
+                }
+            })
+        })
+        .collect();
+    watches.0 = roots.to_vec();
+}
+
+fn is_indexed(root: &Path, path: &Path, excludes: &[String]) -> bool {
+    let Ok(inside) = path.strip_prefix(root) else { return true };
+    let names: Vec<_> = inside.iter().map(|n| n.to_string_lossy()).collect();
+    let Some((last, folders)) = names.split_last() else { return true };
+    folders.iter().all(|n| keep(n, true, Filter::UserFiles))
+        && keep(last, false, Filter::UserFiles)
+        && !SKIP_DIRS.contains(&last.as_ref())
+        && !names.iter().any(|n| excludes.iter().any(|x| x == n))
 }
 
 #[cfg(test)]
@@ -272,6 +340,10 @@ mod tests {
         let all = Index::build_filtered(&[root.clone()], Filter::AllFiles, &AtomicBool::new(false));
         assert!(all.entries.iter().any(|e| all.name(e) == "tool.exe"));
         assert!(!all.entries.iter().any(|e| all.name(e) == "hidden.js"));
+        assert!(is_indexed(&root, &sub.join("ReadMe.MD"), &[]));
+        assert!(!is_indexed(&root, &sub.join("ReadMe.MD"), &["Sub Folder".into()]));
+        assert!(!is_indexed(&root, &sub.join("tool.exe"), &[]));
+        assert!(!is_indexed(&root, &sub.join("node_modules").join("a.js"), &[]));
         std::fs::remove_dir_all(root).unwrap();
     }
 }
