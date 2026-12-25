@@ -4829,6 +4829,7 @@ dependencies = [
  "i-slint-backend-testing",
  "rayon",
  "searchmate-core",
+ "serde_json",
  "slint",
  "slint-build",
  "windows-sys 0.101.0",

@@ -1,22 +1,30 @@
 use searchmate_core::tray::{self, Tray, TrayCommand};
 use searchmate_core::update::{self, Update};
-use searchmate_core::{actions::Action, config, file_badge, glass, handover, hotkey, idle, metrics, search, single, system, win_e, Hit, IndexHandle};
-use crate::{ResultItem, SearchWindow};
+use searchmate_core::{actions::Action, config, file_badge, glass, handover, hotkey, idle, metrics, search, search_where, single, system, win_e, Hit, IndexHandle};
+use crate::look::{self, Look};
+use crate::{ResultItem, SearchWindow, Theme};
+use searchmate_core::config::Config;
+use searchmate_core::hotkey::Hotkey;
 use slint::winit_030::{winit::event::WindowEvent, EventResult, WinitWindowAccessor};
 use slint::{Color, ComponentHandle, ModelRc, SharedString, VecModel};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Duration;
 
-const HOTKEY: &str = "ctrl+Space";
 const SECOND_HOTKEY: &str = "ctrl+shift+Space";
 const UPDATE_EVERY: Duration = Duration::from_secs(24 * 60 * 60);
+/// The size of the window with a full list, as in bar.slint.
+const WIDTH: f32 = 600.0;
+const TALLEST: f32 = 386.0;
 const MAX_RESULTS: usize = 100;
 const SETTLE: Duration = Duration::from_secs(1);
 const IDLE_DELAY: Duration = Duration::from_secs(2);
 
 thread_local! {
     static TRAY: RefCell<Option<Tray>> = const { RefCell::new(None) };
+    static KEYS: RefCell<Option<Hotkey>> = const { RefCell::new(None) };
+    static CONFIG: RefCell<Config> = RefCell::new(config::load());
+    static LOOK: Cell<Option<Look>> = const { Cell::new(None) };
     static FOUND: RefCell<Option<Update>> = const { RefCell::new(None) };
 }
 
@@ -92,9 +100,69 @@ fn show(ui: &SearchWindow) {
     ui.set_query(SharedString::new());
     ui.set_results(ModelRc::default());
     refresh_index(ui);
+    restyle(ui);
+    place(ui);
     let _ = ui.show();
     ui.invoke_focus_input();
     ui.window().with_winit_window(|w| w.focus_window());
+}
+
+fn restyle(ui: &SearchWindow) {
+    let look = Look::now();
+    if LOOK.replace(Some(look)) != Some(look) {
+        look.paint(ui.global::<Theme>());
+        ui.window().with_winit_window(|w| look.dress(&w));
+    }
+}
+
+/// Puts the window on the screen with the mouse, at the place from the settings.
+fn place(ui: &SearchWindow) {
+    const EDGE: f32 = 24.0;
+    let position = CONFIG.with_borrow(|c| c.position.clone());
+    let zoom = ui.global::<Theme>().get_zoom();
+    ui.window().with_winit_window(|w| {
+        let Some([left, top, right, bottom]) = glass::free_area() else { return };
+        let scale = w.scale_factor() as f32;
+        let edge = (EDGE * scale) as i32;
+        let (width, tallest) = ((WIDTH * zoom * scale) as i32, (TALLEST * zoom * scale) as i32);
+        let x = match position.as_str() {
+            p if p.ends_with("left") => left + edge,
+            p if p.ends_with("right") => right - width - edge,
+            _ => (left + right - width) / 2,
+        };
+        let y = match position.as_str() {
+            p if p.starts_with("top") => top + edge,
+            p if p.starts_with("bottom") => bottom - tallest - edge,
+            _ => top + ((bottom - top) as f32 * 0.22) as i32,
+        };
+        w.set_outer_position(slint::winit_030::winit::dpi::PhysicalPosition::new(x, y));
+    });
+}
+
+/// Another window or an older version changed the settings file.
+fn settings_changed(ui: &SearchWindow) {
+    let new = config::load();
+    let old = CONFIG.replace(new.clone());
+    restyle(ui);
+    if (&old.paths, &old.excludes) != (&new.paths, &new.excludes) {
+        start_indexing(&INDEX.with(IndexHandle::clone), ui.as_weak());
+    }
+    if old.hotkey != new.hotkey {
+        listen_for_keys();
+    }
+}
+
+fn listen_for_keys() {
+    KEYS.set(None);
+    let chosen = CONFIG.with_borrow(|c| c.hotkey.clone());
+    let found = [chosen.as_str(), SECOND_HOTKEY].into_iter().find_map(|keys| Some((hotkey::register(keys).ok()?, keys)));
+    let name = found.as_ref().map_or("no shortcut, another app uses it", |(_, keys)| keys);
+    TRAY.with_borrow(|tray| {
+        if let Some(tray) = tray {
+            tray.show_tooltip(&format!("SearchMate - {name}"));
+        }
+    });
+    KEYS.set(found.map(|(key, _)| key));
 }
 
 fn hide(ui: &SearchWindow) {
@@ -149,7 +217,12 @@ fn changed_soon(ui: &SearchWindow) {
 }
 
 fn find(ui: &SearchWindow, keep_selected: bool) {
-    let found = search(&INDEX.with(IndexHandle::get), &ui.get_query(), MAX_RESULTS);
+    let (index, query) = (INDEX.with(IndexHandle::get), ui.get_query());
+    let found = match CONFIG.with_borrow(|c| c.only_folders) {
+        _ if query.trim().is_empty() => Vec::new(),
+        true => search_where(&index, &query, MAX_RESULTS, |_, is_dir| is_dir),
+        false => search(&index, &query, MAX_RESULTS),
+    };
     let items: Vec<ResultItem> = found.iter().map(to_item).collect();
     let row = ui.get_selected() as usize;
     let before = HITS.replace(found);
@@ -245,16 +318,11 @@ pub fn run(hidden: bool) -> Result<(), slint::PlatformError> {
     let weak = ui.as_weak();
     ui.window().on_winit_window_event(move |win, ev| {
         if !glass_applied.replace(true) {
-            glass::apply(&win.window_handle());
+            Look::now().dress(&win.window_handle());
             glass::sharp_icon(&win.window_handle(), glass::SEARCH_ICON);
-            win.with_winit_window(|w| {
-                if let Some(m) = w.current_monitor() {
-                    let (ms, mp, ws) = (m.size(), m.position(), w.outer_size());
-                    let x = mp.x + (ms.width as i32 - ws.width as i32) / 2;
-                    let y = mp.y + (ms.height as f64 * 0.22) as i32;
-                    w.set_outer_position(slint::winit_030::winit::dpi::PhysicalPosition::new(x, y));
-                }
-            });
+            if let Some(ui) = weak.upgrade() {
+                place(&ui);
+            }
         }
         // The software renderer has no rendering notifier, so time the first redraw request
         // and let the paint that follows finish on this same event-loop turn.
@@ -274,19 +342,13 @@ pub fn run(hidden: bool) -> Result<(), slint::PlatformError> {
         EventResult::Propagate
     });
 
-    let register = |keys: &str| {
-        let weak = ui.as_weak();
-        let toggle = move || {
-            let _ = weak.upgrade_in_event_loop(|ui| if ui.window().is_visible() { hide(&ui) } else { show(&ui) });
-        };
-        hotkey::register(keys, toggle).ok().map(|key| (key, keys.to_owned()))
-    };
-    let chosen = config::old().hotkey.unwrap_or_else(|| HOTKEY.into());
-    let hotkey = register(&chosen).or_else(|| register(SECOND_HOTKEY));
-    let hotkey_name = hotkey.as_ref().map_or("no shortcut, another app uses it", |(_, keys)| keys);
+    let weak = ui.as_weak();
+    hotkey::on_press(move || {
+        let _ = weak.upgrade_in_event_loop(|ui| if ui.window().is_visible() { hide(&ui) } else { show(&ui) });
+    });
 
     let (weak, idx) = (ui.as_weak(), index.clone());
-    let tray = tray::create(&format!("SearchMate - {hotkey_name}"), move |cmd| {
+    let tray = tray::create("SearchMate", move |cmd| {
         let idx = idx.clone();
         let _ = weak.upgrade_in_event_loop(move |ui| match cmd {
             TrayCommand::Open => show(&ui),
@@ -305,6 +367,13 @@ pub fn run(hidden: bool) -> Result<(), slint::PlatformError> {
     .map_err(|e| eprintln!("tray icon not created: {e}"))
     .ok();
     TRAY.set(tray);
+    listen_for_keys();
+    let weak = ui.as_weak();
+    let _watch = look::on_change(move || {
+        if let Some(ui) = weak.upgrade() {
+            settings_changed(&ui);
+        }
+    });
     if !single::is_test_copy() {
         system::refresh_main_explorer();
         win_e::listen(|| drop(slint::invoke_from_event_loop(show_tray_state)));

@@ -18,6 +18,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 };
 
 pub const EXPLORER: &str = "SearchMate.Tabs";
+pub const SETTINGS: &str = "SearchMate.Settings";
 const CLOSE: u32 = WM_APP + 1;
 const TAKEN: LRESULT = 1;
 const MAX_BYTES: u32 = 128 << 10;

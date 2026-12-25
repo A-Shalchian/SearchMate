@@ -117,8 +117,9 @@ impl App {
             return None;
         }
         let mut at = top + self.ui.get_side_scroll() + 8.0;
+        let zoom = self.ui.global::<crate::Theme>().get_zoom();
         for (i, place) in self.ui.get_places().iter().enumerate() {
-            let height = if place.detail.is_empty() { 32.0 } else { 52.0 };
+            let height = if place.detail.is_empty() { 32.0 } else { 52.0 } * zoom;
             if y >= at && y < at + height {
                 return Some(i);
             }

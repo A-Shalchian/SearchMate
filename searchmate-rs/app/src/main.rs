@@ -8,6 +8,7 @@ mod files;
 mod find;
 mod highlight;
 mod listing;
+mod look;
 mod marks;
 mod palette;
 mod pane;
@@ -72,6 +73,7 @@ struct App {
     keep_tabs: bool,
     /// Only the first window has it. Folders opened from other apps arrive here.
     inbox: RefCell<Option<Inbox>>,
+    look: Cell<Option<look::Look>>,
     save_id: Cell<u64>,
     preview_id: Cell<u64>,
     bulk: RefCell<Vec<(PathBuf, bool)>>,
@@ -188,6 +190,15 @@ impl App {
         let started = std::env::current_exe().and_then(|exe| std::process::Command::new(exe).arg(NEW_WINDOW).arg(path).spawn());
         if let Err(e) = started {
             self.note(format!("Can't open a new window. {e}"));
+        }
+    }
+
+    /// Reads the look again, after a change in the settings window or in Windows.
+    fn restyle(&self) {
+        let look = look::Look::now();
+        if self.look.replace(Some(look)) != Some(look) {
+            look.paint(self.ui.global::<Theme>());
+            self.ui.window().with_winit_window(|w| look.dress(&w));
         }
     }
 
@@ -567,6 +578,7 @@ impl App {
         match event {
             WindowEvent::Focused(true) => {
                 self.focused.set(true);
+                self.restyle();
                 self.reload_tags();
                 self.look_for_phones();
                 let was_asleep = self.asleep.get();
@@ -688,6 +700,7 @@ fn build(settings: Settings, folder: Option<PathBuf>) -> Result<Rc<App>, slint::
         settings: RefCell::new(settings),
         keep_tabs,
         inbox: RefCell::default(),
+        look: Cell::new(None),
         save_id: Cell::new(0),
         preview_id: Cell::new(0),
         bulk: RefCell::default(),
@@ -782,7 +795,7 @@ fn main() -> Result<(), slint::PlatformError> {
             return Ok(());
         }
         [arg, x, y] if arg == winmenu::ARG => {
-            winmenu::serve(x.parse().unwrap_or(0), y.parse().unwrap_or(0));
+            winmenu::serve(x.parse().unwrap_or(0), y.parse().unwrap_or(0), look::Look::now().dark);
             return Ok(());
         }
         [arg, rest @ ..] if arg == system::EXPLORER_ARG => return explorer(rest),
@@ -841,12 +854,12 @@ fn explorer(args: &[String]) -> Result<(), slint::PlatformError> {
     let folder = if inbox.is_none() { folder.or_else(dirs::home_dir) } else { folder };
 
     let app = build(Settings::load(), folder)?;
+    app.restyle();
     *app.inbox.borrow_mut() = inbox;
     let styled = Cell::new(false);
     app.ui.window().on_winit_window_event(move |window, event| {
         if !styled.replace(true) {
-            glass::apply(&window.window_handle());
-            glass::dark_title_bar(&window.window_handle());
+            look::Look::now().dress(&window.window_handle());
             glass::sharp_icon(&window.window_handle(), glass::EXPLORER_ICON);
             Timer::single_shot(Duration::ZERO, || {
                 metrics::report("first_frame_ms", format!("{:.1}", metrics::ms_since_process_start()));
@@ -866,7 +879,7 @@ fn explorer(args: &[String]) -> Result<(), slint::PlatformError> {
         if handled { EventResult::PreventDefault } else { EventResult::Propagate }
     });
 
-    glass::dark_menus();
+    let _watch = look::on_change(|| with_app(|app| app.restyle()));
     app.load_places();
     let view = app.settings.borrow().view;
     for pane in app.panes.iter().filter(|p| p.visible()) {

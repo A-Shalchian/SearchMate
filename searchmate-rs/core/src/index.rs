@@ -1,4 +1,4 @@
-use crate::config::{self, Old};
+use crate::config::{self, Config};
 use crate::watch::TreeWatch;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -56,8 +56,8 @@ pub fn default_roots() -> Vec<PathBuf> {
         .collect()
 }
 
-fn roots_from(old: &Old) -> Vec<PathBuf> {
-    let own: Vec<PathBuf> = old.paths.iter().filter(|p| p.exists()).cloned().collect();
+fn roots_from(config: &Config) -> Vec<PathBuf> {
+    let own: Vec<PathBuf> = config.paths.iter().filter(|p| p.exists()).cloned().collect();
     if own.is_empty() || std::env::var_os("SEARCHMATE_ROOTS").is_some() { default_roots() } else { own }
 }
 
@@ -241,7 +241,8 @@ struct Shared {
     outdated: AtomicBool,
     building: AtomicBool,
     built: Mutex<Option<Instant>>,
-    watches: Mutex<(Vec<PathBuf>, Vec<TreeWatch>)>,
+    /// For which folders and left out names, and the watchers.
+    watches: Mutex<((Vec<PathBuf>, Vec<String>), Vec<TreeWatch>)>,
     on_outdated: Mutex<Option<Told>>,
 }
 
@@ -273,11 +274,11 @@ impl IndexHandle {
         let shared = self.0.clone();
         std::thread::spawn(move || {
             shared.building.store(true, Ordering::Relaxed);
-            let old = config::old();
-            let roots = roots_from(&old);
-            watch(&shared, &roots, &old.excludes);
+            let config = config::load();
+            let roots = roots_from(&config);
+            watch(&shared, &roots, &config.excludes);
             shared.outdated.store(false, Ordering::Relaxed);
-            let idx = Arc::new(Index::build_without(&roots, Filter::UserFiles, &old.excludes, &AtomicBool::new(false)));
+            let idx = Arc::new(Index::build_without(&roots, Filter::UserFiles, &config.excludes, &AtomicBool::new(false)));
             *shared.index.write().unwrap() = idx.clone();
             *shared.built.lock().unwrap() = Some(Instant::now());
             shared.building.store(false, Ordering::Relaxed);
@@ -288,7 +289,7 @@ impl IndexHandle {
 
 fn watch(shared: &Arc<Shared>, roots: &[PathBuf], excludes: &[String]) {
     let mut watches = shared.watches.lock().unwrap();
-    if watches.0 == roots {
+    if watches.0 == (roots.to_vec(), excludes.to_vec()) {
         return;
     }
     watches.1 = roots
@@ -306,7 +307,7 @@ fn watch(shared: &Arc<Shared>, roots: &[PathBuf], excludes: &[String]) {
             })
         })
         .collect();
-    watches.0 = roots.to_vec();
+    watches.0 = (roots.to_vec(), excludes.to_vec());
 }
 
 fn is_indexed(root: &Path, path: &Path, excludes: &[String]) -> bool {

@@ -1,12 +1,40 @@
-use serde_json::Value;
+use serde_json::{Map, Value, json};
 use std::path::PathBuf;
 
-/// Settings saved by SearchMate 1.x, so nobody has to set up their folders again.
-#[derive(Default, Debug)]
-pub struct Old {
+pub const DEFAULT_HOTKEY: &str = "Control+Space";
+pub const POSITIONS: [&str; 7] = ["top-left", "top", "top-right", "center", "bottom-left", "bottom", "bottom-right"];
+pub const TEXT_SIZES: [u32; 4] = [90, 100, 115, 130];
+const MAX_RECENT: usize = 20;
+
+#[derive(Clone, Copy, Debug, PartialEq, Default)]
+pub enum Theme {
+    #[default]
+    System,
+    Light,
+    Dark,
+}
+
+/// Lives in the same file, under the same names, as the settings of SearchMate 1.4 and older.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Config {
     pub paths: Vec<PathBuf>,
     pub excludes: Vec<String>,
-    pub hotkey: Option<String>,
+    pub hotkey: String,
+    pub position: String,
+    pub theme: Theme,
+    /// In percent.
+    pub text: u32,
+    pub glass: bool,
+    pub only_folders: bool,
+    pub remember: bool,
+    /// Newest first.
+    pub recent: Vec<String>,
+}
+
+impl Default for Config {
+    fn default() -> Config {
+        parse("{}")
+    }
 }
 
 /// Where settings live. SEARCHMATE_CONFIG points it somewhere else for testing.
@@ -14,19 +42,85 @@ pub fn dir() -> Option<PathBuf> {
     std::env::var_os("SEARCHMATE_CONFIG").map(PathBuf::from).or_else(|| Some(dirs::config_dir()?.join(crate::NAME)))
 }
 
-pub fn old() -> Old {
-    let file = dir().map(|d| d.join("config.json"));
-    file.and_then(|f| std::fs::read_to_string(f).ok()).map(|t| parse(&t)).unwrap_or_default()
+fn read() -> Option<String> {
+    std::fs::read_to_string(dir()?.join("config.json")).ok()
 }
 
-fn parse(text: &str) -> Old {
-    let Ok(all) = serde_json::from_str::<Value>(text) else { return Old::default() };
+pub fn load() -> Config {
+    read().map(|text| parse(&text)).unwrap_or_default()
+}
+
+/// Changes one setting and leaves the rest of the file alone.
+pub fn set(key: &str, value: Value) -> std::io::Result<()> {
+    let folder = dir().ok_or_else(|| std::io::Error::other("There is no settings folder"))?;
+    std::fs::create_dir_all(&folder)?;
+    let file = folder.join("config.json");
+    let mut all = match read().map(|text| serde_json::from_str::<Map<String, Value>>(&text)) {
+        Some(Ok(all)) => all,
+        Some(Err(_)) => {
+            std::fs::copy(&file, folder.join("config-damaged.json"))?;
+            Map::new()
+        }
+        None => Map::new(),
+    };
+    all.insert(key.to_owned(), value);
+    let new = file.with_extension("new");
+    std::fs::write(&new, serde_json::to_string_pretty(&all)?)?;
+    std::fs::rename(new, file)
+}
+
+pub fn remember_search(text: &str) {
+    let text = text.trim();
+    let now = load();
+    if !now.remember || text.chars().count() < 2 || now.recent.first().is_some_and(|r| r == text) {
+        return;
+    }
+    let _ = set("recentSearches", json!(with_recent(now.recent, text)));
+}
+
+fn with_recent(mut recent: Vec<String>, text: &str) -> Vec<String> {
+    recent.retain(|r| !r.eq_ignore_ascii_case(text));
+    recent.insert(0, text.to_owned());
+    recent.truncate(MAX_RECENT);
+    recent
+}
+
+fn parse(text: &str) -> Config {
+    const OLD_TEXT_SIZE: u64 = 16;
+    let all = serde_json::from_str::<Value>(text).unwrap_or_default();
     let list = |key: &str| -> Vec<String> {
         all[key].as_array().into_iter().flatten().filter_map(|v| v.as_str().map(str::to_owned)).collect()
     };
-    Old {
+    let percent = all["textSize"].as_u64().or_else(|| Some(all["fontSize"].as_u64()? * 100 / OLD_TEXT_SIZE)).unwrap_or(100) as i64;
+    Config {
         paths: list("searchPaths").into_iter().map(PathBuf::from).collect(),
         excludes: list("excludePatterns"),
-        hotkey: all["hotkey"].as_str().map(str::to_owned),
+        hotkey: all["hotkey"].as_str().unwrap_or(DEFAULT_HOTKEY).to_owned(),
+        position: all["position"].as_str().filter(|p| POSITIONS.contains(p)).unwrap_or("center").to_owned(),
+        theme: match all["theme"].as_str() {
+            Some("light") => Theme::Light,
+            Some("dark") => Theme::Dark,
+            _ => Theme::System,
+        },
+        text: TEXT_SIZES.into_iter().min_by_key(|&size| (size as i64 - percent).abs()).unwrap_or(100),
+        glass: all["glass"].as_bool().unwrap_or(true),
+        only_folders: all["onlyFolders"].as_bool().unwrap_or(false),
+        remember: all["rememberSearches"].as_bool().unwrap_or(true),
+        recent: list("recentSearches"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn settings_from_version_1_are_understood() {
+        let c = parse(r#"{"searchPaths":["C:\\a",1],"theme":"dark","fontSize":17,"position":"top","hotkey":"Alt+Space"}"#);
+        assert_eq!((c.paths, c.theme, c.text), (vec!["C:\\a".into()], Theme::Dark, 100));
+        assert_eq!((&c.position[..], &c.hotkey[..], c.glass, c.remember), ("top", "Alt+Space", true, true));
+        let c = parse("broken");
+        assert_eq!((c.theme, c.text, &c.position[..], &c.hotkey[..]), (Theme::System, 100, "center", DEFAULT_HOTKEY));
+        assert_eq!(with_recent(vec!["a b".into(), "x".into()], "X"), ["X", "a b"]);
     }
 }

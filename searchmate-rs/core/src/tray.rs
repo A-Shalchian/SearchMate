@@ -14,7 +14,7 @@ pub enum TrayCommand {
 }
 
 pub struct Tray {
-    _icon: TrayIcon,
+    icon: TrayIcon,
     startup: CheckMenuItem,
     main_explorer: CheckMenuItem,
     update: MenuItem,
@@ -24,6 +24,10 @@ impl Tray {
     pub fn show_state(&self, startup: bool, main_explorer: bool) {
         self.startup.set_checked(startup);
         self.main_explorer.set_checked(main_explorer);
+    }
+
+    pub fn show_tooltip(&self, text: &str) {
+        let _ = self.icon.set_tooltip(Some(text));
     }
 
     pub fn show_update(&self, text: &str, enabled: bool) {
@@ -79,5 +83,5 @@ pub fn create(tooltip: &str, on_command: impl Fn(TrayCommand) + Send + Sync + 's
         }
     })));
 
-    Ok(Tray { _icon: tray, startup, main_explorer, update })
+    Ok(Tray { icon: tray, startup, main_explorer, update })
 }

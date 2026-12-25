@@ -104,6 +104,23 @@ unsafe fn bitmap_pixels(bitmap: HBITMAP) -> Option<Rgba> {
     }
 }
 
+/// Windows' own window for choosing a folder. Blocks until it closes, so call it on a thread of its own.
+pub fn pick_folder(owner: isize) -> Option<std::path::PathBuf> {
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::System::Com::{CLSCTX_ALL, CoCreateInstance, CoTaskMemFree};
+    use windows::Win32::UI::Shell::{FOS_FORCEFILESYSTEM, FOS_PICKFOLDERS, FileOpenDialog, IFileOpenDialog, SIGDN_FILESYSPATH};
+    init_thread();
+    unsafe {
+        let dialog: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_ALL).ok()?;
+        dialog.SetOptions(dialog.GetOptions().ok()? | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM).ok()?;
+        dialog.Show(Some(HWND(owner as _))).ok()?;
+        let text = dialog.GetResult().ok()?.GetDisplayName(SIGDN_FILESYSPATH).ok()?;
+        let path = text.to_string().ok();
+        CoTaskMemFree(Some(text.0 as _));
+        path.map(Into::into)
+    }
+}
+
 /// Picture previews where Windows has one, otherwise the large icon. The pixels have premultiplied alpha.
 pub fn thumbnail(path: &str, size: u32) -> Option<Rgba> {
     use windows::Win32::Foundation::SIZE;

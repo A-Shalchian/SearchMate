@@ -1,0 +1,22 @@
+export global Theme {
+    in property <bool> dark: true;
+    in property <bool> glass: true;
+    in property <float> zoom: 1;
+    out property <length> px: 1px * zoom;
+    out property <color> base: dark ? #1c1c1e : #f6f6f8;
+    out property <color> panel: dark ? #232326 : #ffffff;
+    out property <color> field: dark ? #1c1c1e : #ffffff;
+    out property <color> good: dark ? #6ee7b7 : #047857;
+    out property <color> bad: dark ? #fca5a5 : #b91c1c;
+    out property <color> accent: #10b981;
+
+    // Text and lines. Dark text needs to be a bit stronger than light text to read as well.
+    public pure function ink(strength: float) -> color {
+        return dark ? #ffffff.with-alpha(strength)
+            : strength < 0.3 ? #000000.with-alpha(strength) : #111114.with-alpha(min(1, strength + 0.14));
+    }
+    // Areas that lie deeper than the rest.
+    public pure function shade(strength: float) -> color {
+        return #000000.with-alpha(dark ? strength : strength * 0.3);
+    }
+}

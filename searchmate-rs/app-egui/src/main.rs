@@ -49,7 +49,7 @@ fn start_indexing(index: &IndexHandle, status: &Arc<Mutex<String>>, ctx: &egui::
 
 impl App {
     fn new(cc: &eframe::CreationContext) -> Self {
-        glass::apply(cc);
+        glass::apply(cc, true);
 
         let ctx = cc.egui_ctx.clone();
         let index = IndexHandle::default();
@@ -84,10 +84,11 @@ impl App {
 
         let toggle = Arc::new(AtomicBool::new(false));
         let t = toggle.clone();
-        let hk = hotkey::register(HOTKEY, move || {
+        hotkey::on_press(move || {
             t.store(true, Ordering::Release);
             ctx.request_repaint();
-        })
+        });
+        let hk = hotkey::register(HOTKEY)
         .map_err(|e| eprintln!("hotkey {HOTKEY} not registered: {e}"))
         .ok();
 

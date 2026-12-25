@@ -49,10 +49,10 @@ pub fn open(paths: &[PathBuf]) -> std::io::Result<()> {
 }
 
 /// Runs in the separate process.
-pub fn serve(x: i32, y: i32) {
+pub fn serve(x: i32, y: i32, is_dark: bool) {
     let paths: Vec<PathBuf> = std::io::stdin().lock().lines().map_while(|l| l.ok()).map(PathBuf::from).collect();
     if !paths.is_empty() {
-        let _ = unsafe { show(&paths, x, y) };
+        let _ = unsafe { show(&paths, x, y, is_dark) };
     }
 }
 
@@ -66,10 +66,10 @@ pub(crate) fn context_menu(paths: &[PathBuf]) -> Result<(IContextMenu, HMENU)> {
     }
 }
 
-unsafe fn show(paths: &[PathBuf], x: i32, y: i32) -> Result<()> {
+unsafe fn show(paths: &[PathBuf], x: i32, y: i32, is_dark: bool) -> Result<()> {
     unsafe {
         OleInitialize(None)?;
-        crate::glass::dark_menus();
+        crate::glass::menus(is_dark);
         // Properties windows and similar keep a reference to the process while they are open.
         let mut users = 0i32;
         let mut keep: Option<IUnknown> = None;

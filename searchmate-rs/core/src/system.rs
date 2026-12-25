@@ -8,6 +8,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow;
 const MISSING: &str = "SearchMate.exe is missing";
 /// Starts the file explorer instead of the search bar.
 pub const EXPLORER_ARG: &str = "--explorer";
+pub const SETTINGS_ARG: &str = "--settings";
 const RUN: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 const NAME: &str = "SearchMate";
 const CLASSES: &str = "Software\\Classes";
@@ -125,6 +126,12 @@ pub fn open_explorer(path: Option<&Path>) -> io::Result<u32> {
 pub fn program() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?.with_file_name("SearchMate.exe");
     exe.is_file().then_some(exe)
+}
+
+pub fn open_settings() -> io::Result<()> {
+    let process = std::process::Command::new(std::env::current_exe()?).arg(SETTINGS_ARG).spawn()?.id();
+    unsafe { AllowSetForegroundWindow(process) };
+    Ok(())
 }
 
 /// Older versions had the file explorer in a program of its own, so what Windows starts may be out of date.

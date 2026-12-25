@@ -92,7 +92,19 @@ fn one(line: &str, style: Style, in_block: &mut bool) -> Spans {
         add(&rest[..len], color);
         rest = &rest[len..];
     }
-    out.into_iter().map(|(text, color)| (text, Color::from_argb_encoded(color))).collect()
+    out.into_iter().map(|(text, color)| (text, Color::from_argb_encoded(on_background(color)))).collect()
+}
+
+fn on_background(color: u32) -> u32 {
+    match color {
+        _ if crate::look::is_dark() => color,
+        PLAIN => 0xff27272a,
+        WORD => 0xff7c3aed,
+        TEXT => 0xff15803d,
+        NOTE => 0xff6b7280,
+        NUMBER => 0xffb45309,
+        _ => 0xff1d4ed8,
+    }
 }
 
 fn run(text: &str, fits: impl Fn(char) -> bool) -> usize {
