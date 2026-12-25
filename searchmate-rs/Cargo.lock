@@ -4822,7 +4822,7 @@ dependencies = [
 
 [[package]]
 name = "searchmate-core"
-version = "2.0.0-beta.1"
+version = "1.5.0"
 dependencies = [
  "arboard",
  "blake3",
@@ -4847,7 +4847,7 @@ dependencies = [
 
 [[package]]
 name = "searchmate-egui"
-version = "2.0.0-beta.1"
+version = "1.5.0"
 dependencies = [
  "eframe",
  "embed-resource",
@@ -4856,7 +4856,7 @@ dependencies = [
 
 [[package]]
 name = "searchmate-explorer"
-version = "2.0.0-beta.1"
+version = "1.5.0"
 dependencies = [
  "dirs",
  "embed-resource",
@@ -4870,7 +4870,7 @@ dependencies = [
 
 [[package]]
 name = "searchmate-slint"
-version = "2.0.0-beta.1"
+version = "1.5.0"
 dependencies = [
  "embed-resource",
  "searchmate-core",

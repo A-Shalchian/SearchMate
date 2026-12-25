@@ -1,6 +1,6 @@
 # Changelog
 
-## 2.0.0-beta.1 (December 2026)
+## 1.5.0 (December 2026)
 
 SearchMate is rewritten in Rust, and it now comes with its own file explorer.
 This is a test version. The settings window, themes and file preview of version 1.4 are not in the new search window yet.
