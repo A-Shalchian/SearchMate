@@ -676,9 +676,9 @@ export component Explorer inherits Window {
                                 MenuItem { title: "List\u{9}Ctrl+2"; checkable: true; checked: root.current-view == 1; activated => { root.set-view(1); } }
                                 MenuItem { title: "Details\u{9}Ctrl+1"; checkable: true; checked: root.current-view == 0; activated => { root.set-view(0); } }
                                 MenuSeparator { }
+                                MenuItem { title: "Sort by latest added"; checkable: true; checked: root.current-sort == 3; activated => { root.sort(root.active-pane, 3); } }
                                 MenuItem { title: "Sort by name"; checkable: true; checked: root.current-sort == 0; activated => { root.sort(root.active-pane, 0); } }
                                 MenuItem { title: "Sort by date modified"; checkable: true; checked: root.current-sort == 1; activated => { root.sort(root.active-pane, 1); } }
-                                MenuItem { title: "Sort by latest added"; checkable: true; checked: root.current-sort == 3; activated => { root.sort(root.active-pane, 3); } }
                                 MenuItem { title: "Sort by size"; checkable: true; checked: root.current-sort == 2; activated => { root.sort(root.active-pane, 2); } }
                                 MenuSeparator { }
                                 MenuItem { title: "Show folder sizes"; checkable: true; checked: root.show-sizes; activated => { root.command("folder-sizes"); } }

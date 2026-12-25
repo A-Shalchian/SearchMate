@@ -570,12 +570,12 @@ impl Pane {
         app().save_soon();
     }
 
-    pub fn sort_by(&self, column: i32) {
-        if self.searching() {
     fn sort(&self) -> (SortBy, bool) {
         app().settings.borrow().sort(&self.path())
     }
 
+    pub fn sort_by(&self, column: i32) {
+        if self.searching() {
             return;
         }
         let by = SortBy::ALL[column as usize];
