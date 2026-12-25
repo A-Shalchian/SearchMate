@@ -14,6 +14,10 @@ pub fn open(path: &str) {
     let _ = open::that_detached(path);
 }
 
+pub fn open_bin() {
+    let _ = Command::new("explorer").arg("shell:RecycleBinFolder").spawn();
+}
+
 fn open_app(path: &str) {
     let path = HSTRING::from(path);
     unsafe { ShellExecuteW(None, None, &path, None, None, SW_SHOWNORMAL) };

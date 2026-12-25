@@ -17,6 +17,8 @@ pub struct Settings {
     pub used: Vec<PathBuf>,
     /// Sidebar folders that open another place than the one Windows has for them.
     pub moved: Vec<(String, PathBuf)>,
+    /// The user took the Recycle Bin off the sidebar.
+    pub no_bin: bool,
     /// Sidebar groups that are folded up.
     pub folded: Vec<String>,
     /// Folders with an order of their own, the last changed one at the end.
@@ -77,6 +79,7 @@ impl Settings {
             match key {
                 "view" => s.view = value.parse().unwrap_or(0),
                 "split" => s.split = value == "true",
+                "no-bin" => s.no_bin = value == "true",
                 "sizes" => s.sizes = value == "true",
                 "left" => s.tabs[0].push(value.into()),
                 "right" => s.tabs[1].push(value.into()),
@@ -103,6 +106,9 @@ impl Settings {
             for path in paths {
                 out += &format!("{key}={}\n", path.display());
             }
+        }
+        if self.no_bin {
+            out += "no-bin=true\n";
         }
         for (folder, (by, ascending)) in &self.sorts {
             out += &format!("sort={},{ascending},{}\n", *by as usize, folder.display());
@@ -140,6 +146,7 @@ mod tests {
             recent: vec!["C:\\seen".into()],
             used: vec!["C:\\seen\\file.txt".into()],
             moved: vec![("Documents".into(), "D:\\a,b".into())],
+            no_bin: true,
             folded: vec!["Drives".into()],
             sorts: vec![("C:\\a,b".into(), (SortBy::Added, false))],
         };

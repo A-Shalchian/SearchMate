@@ -1,6 +1,9 @@
 use std::path::{Path, PathBuf};
 use windows_registry::CURRENT_USER;
 
+/// Stands for the Recycle Bin in the sidebar.
+pub const BIN: &str = "shell:RecycleBinFolder";
+
 /// Desktop, Documents, Downloads, Pictures, Music and Videos, with their names.
 pub fn folders() -> Vec<(&'static str, PathBuf)> {
     let home = dirs::home_dir().unwrap_or_default();

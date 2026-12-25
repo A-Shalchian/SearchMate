@@ -31,6 +31,7 @@ const COMMANDS: &[(&str, &str, &str)] = &[
     ("Sort by latest added", "", "sort-added"),
     ("Preview", "Space", "preview"),
     ("Pin to sidebar", "", "pin"),
+    ("Pin Recycle Bin to sidebar", "", "pin-bin"),
     ("Copy path", "Ctrl+Shift+C", "copy-path"),
     ("Open in Terminal", "Ctrl+`", "terminal"),
     ("Open in VS Code", "Ctrl+E", "vscode"),

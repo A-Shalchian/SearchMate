@@ -12,7 +12,7 @@ use windows_sys::Win32::Storage::FileSystem::{
 use windows_sys::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
 use windows_sys::Win32::System::Time::{FileTimeToSystemTime, SystemTimeToTzSpecificLocalTime};
 use windows_sys::Win32::UI::Shell::{
-    SHFILEINFOW, SHGFI_ICON, SHGFI_LARGEICON, SHGFI_USEFILEATTRIBUTES, SHGetFileInfoW,
+    SHFILEINFOW, SHGFI_ICON, SHGFI_LARGEICON, SHGFI_USEFILEATTRIBUTES, SHGSI_ICON, SHGetFileInfoW, SHGetStockIconInfo, SHSTOCKICONINFO, SIID_RECYCLER,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{DestroyIcon, GetIconInfo, HICON, ICONINFO};
 
@@ -31,6 +31,19 @@ pub fn folder_icon() -> Option<Rgba> {
 
 pub fn type_icon(ext: &str) -> Option<Rgba> {
     icon(&format!("file.{ext}"), FILE_ATTRIBUTE_NORMAL, SHGFI_USEFILEATTRIBUTES)
+}
+
+pub fn bin_icon() -> Option<Rgba> {
+    unsafe {
+        let mut info: SHSTOCKICONINFO = std::mem::zeroed();
+        info.cbSize = size_of::<SHSTOCKICONINFO>() as u32;
+        if SHGetStockIconInfo(SIID_RECYCLER, SHGSI_ICON, &mut info) != 0 || info.hIcon.is_null() {
+            return None;
+        }
+        let out = icon_pixels(info.hIcon);
+        DestroyIcon(info.hIcon);
+        out
+    }
 }
 
 pub fn path_icon(path: &str) -> Option<Rgba> {

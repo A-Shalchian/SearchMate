@@ -3,6 +3,7 @@ use searchmate_core::Index;
 use searchmate_core::dragdrop::{DropHandler, Hover};
 use searchmate_core::fileops::Mode;
 use searchmate_core::index::Filter;
+use searchmate_core::places::BIN;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::time::Instant;
@@ -400,8 +401,18 @@ fn browse_tabs_search_and_sleep() {
         assert_eq!([a.place_at(20.0, top + 10.0), a.place_at(20.0, top + 45.0)], [None, Some(0)], "the group name is not a folder");
         a.fold("Pinned");
         assert!(a.ui.get_places().row_data(0).unwrap().folded);
-        assert_eq!(a.place_at(20.0, top + 75.0), Some(1), "folded items take no room");
+        assert_eq!(a.place_at(20.0, top + 75.0), Some(2), "folded items take no room");
         a.fold("Pinned");
+        let bin = a.places.borrow().iter().position(|p| *p == std::path::Path::new(BIN)).unwrap();
+        assert_eq!((bin, places()[bin].label.as_str()), (1, "Recycle Bin"));
+        let file = [r.join("notes.txt")];
+        let on_bin = Hover { x: 20, y: (top + 78.0) as i32, files: &file, ctrl: false, shift: false };
+        assert!(drop::Handler.over(&on_bin) == Some(Mode::Move) && a.ui.get_drop_place() == bin as i32);
+        drop::Handler.leave();
+        a.unpin(bin);
+        until("bin unpinned", || !a.places.borrow().contains(&BIN.into())).await;
+        a.command("pin-bin");
+        until("bin pinned again", || a.places.borrow().contains(&BIN.into())).await;
         a.unpin(i);
         until("unpinned", || !a.places.borrow().contains(&r.join("beta"))).await;
 

@@ -309,6 +309,7 @@ impl App {
                 self.load_places();
                 self.save_soon();
             }
+            () if path == Path::new(places::BIN) => actions::open_bin(),
             () if place.file => {
                 actions::open(&path.to_string_lossy());
                 self.used(path);
@@ -337,6 +338,9 @@ impl App {
 
     fn unpin(&self, i: usize) {
         let Some(path) = self.places.borrow().get(i).cloned() else { return };
+        if path == Path::new(places::BIN) {
+            self.settings.borrow_mut().no_bin = true;
+        }
         self.settings.borrow_mut().pins.retain(|p| *p != path);
         self.load_places();
         self.save_soon();
@@ -401,6 +405,11 @@ impl App {
             "unzip-here" => self.unzip(true),
             "sort-added" => self.pane().sort_by(3),
             "pin" => self.pin(),
+            "pin-bin" => {
+                self.settings.borrow_mut().no_bin = false;
+                self.load_places();
+                self.save_soon();
+            }
             "play" => self.play_or_pause(),
             "next-page" => self.turn_page(1),
             "previous-page" => self.turn_page(-1),
@@ -708,7 +717,7 @@ impl App {
 
     fn load_places(&self) {
         const MAX_USED: usize = 5;
-        let Settings { pins, used, moved, .. } = self.settings.borrow().clone();
+        let Settings { pins, used, moved, no_bin, .. } = self.settings.borrow().clone();
         let phones = self.phones.borrow().clone();
         std::thread::spawn(move || {
             shell::init_thread();
@@ -733,6 +742,9 @@ impl App {
                 .map(|path| Found { file: path.is_file(), ..plain("Recent", tab::title(&path), path) })
                 .collect();
             found.extend(pins.iter().map(|path| plain("Pinned", tab::title(path), path.clone())));
+            if !no_bin {
+                found.push(Found { icon: shell::bin_icon(), file: true, ..plain("Pinned", "Recycle Bin".into(), places::BIN.into()) });
+            }
             found.extend(folders);
             found.extend(recent);
             for d in shell::drives() {
@@ -759,7 +771,7 @@ impl App {
                         first: std::mem::replace(&mut last, p.group) != p.group,
                         folded: folded.iter().any(|g| g == p.group),
                         label: p.label.as_str().into(),
-                        path: remote::display(&p.path).into(),
+                        path: if p.path == Path::new(places::BIN) { p.label.as_str().into() } else { remote::display(&p.path).into() },
                         glyph: if p.path.as_os_str().is_empty() { "\u{e718}" } else if searchmate_core::phone::is_phone(&p.path) { "\u{e8ea}" } else if remote::is_away(&p.path) { "\u{e968}" } else { "" }.into(),
                         icon: p.icon.as_ref().map(rows::to_image).unwrap_or_default(),
                         detail: p.detail.as_str().into(),
