@@ -1,15 +1,18 @@
 use searchmate_core::tray::{self, Tray, TrayCommand};
 use searchmate_core::update::{self, Update};
-use searchmate_core::{actions::Action, config, file_badge, glass, handover, hotkey, idle, metrics, search, search_where, single, system, win_e, Hit, IndexHandle};
+use searchmate_core::{actions::Action, config, file_badge, glass, handover, hotkey, idle, metrics, shell, search, search_where, single, system, win_e, Hit, IndexHandle};
 use crate::look::{self, Look};
+use crate::rows;
 use crate::{ResultItem, SearchWindow, Theme};
+use searchmate_core::apps::{self, AppEntry};
 use searchmate_core::config::Config;
 use searchmate_core::hotkey::Hotkey;
 use slint::winit_030::{winit::event::WindowEvent, EventResult, WinitWindowAccessor};
 use slint::{Color, ComponentHandle, ModelRc, SharedString, VecModel};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
-use std::time::Duration;
+use std::collections::HashMap;
+use std::time::{Duration, Instant};
 
 const SECOND_HOTKEY: &str = "ctrl+shift+Space";
 const UPDATE_EVERY: Duration = Duration::from_secs(24 * 60 * 60);
@@ -17,6 +20,9 @@ const UPDATE_EVERY: Duration = Duration::from_secs(24 * 60 * 60);
 const WIDTH: f32 = 600.0;
 const TALLEST: f32 = 386.0;
 const MAX_RESULTS: usize = 100;
+const MAX_APPS: usize = 3;
+const APPS_EVERY: Duration = Duration::from_secs(5 * 60);
+const ICON_PX: u32 = 32;
 const SETTLE: Duration = Duration::from_secs(1);
 const IDLE_DELAY: Duration = Duration::from_secs(2);
 
@@ -25,6 +31,9 @@ thread_local! {
     static KEYS: RefCell<Option<Hotkey>> = const { RefCell::new(None) };
     static CONFIG: RefCell<Config> = RefCell::new(config::load());
     static LOOK: Cell<Option<Look>> = const { Cell::new(None) };
+    static APPS: RefCell<Vec<AppEntry>> = const { RefCell::new(Vec::new()) };
+    static APPS_READ: Cell<Option<Instant>> = const { Cell::new(None) };
+    static ICONS: RefCell<HashMap<String, slint::Image>> = RefCell::default();
     static FOUND: RefCell<Option<Update>> = const { RefCell::new(None) };
 }
 
@@ -85,6 +94,33 @@ fn toggle_main_explorer() {
     show_tray_state();
 }
 
+/// Reads the start menu again now and then, so that new apps show up.
+fn refresh_apps(ui: &SearchWindow) {
+    if APPS_READ.get().is_some_and(|at| at.elapsed() < APPS_EVERY) {
+        return;
+    }
+    APPS_READ.set(Some(Instant::now()));
+    let weak = ui.as_weak();
+    std::thread::spawn(move || {
+        let apps = apps::list();
+        let _ = weak.upgrade_in_event_loop(move |ui| {
+            APPS.set(apps);
+            if ui.window().is_visible() {
+                find(&ui, true);
+            }
+        });
+    });
+}
+
+fn app_item(app: &AppEntry) -> (Hit, ResultItem) {
+    let icon = ICONS.with_borrow_mut(|icons| {
+        let load = || shell::thumbnail(&app.path(), ICON_PX).map(|i| rows::to_thumbnail(&i)).unwrap_or_default();
+        icons.entry(app.id.clone()).or_insert_with(load).clone()
+    });
+    let item = ResultItem { name: app.name.as_str().into(), path: "App".into(), icon, ..Default::default() };
+    (Hit { name: app.name.clone(), path: app.path(), is_dir: false, score: 0 }, item)
+}
+
 fn to_item(h: &Hit) -> ResultItem {
     let (badge, [r, g, b]) = file_badge(&h.name, h.is_dir);
     ResultItem {
@@ -92,6 +128,7 @@ fn to_item(h: &Hit) -> ResultItem {
         path: h.path.as_str().into(),
         badge: badge.into(),
         tint: Color::from_rgb_u8(r, g, b),
+        ..Default::default()
     }
 }
 
@@ -100,6 +137,7 @@ fn show(ui: &SearchWindow) {
     ui.set_query(SharedString::new());
     ui.set_results(ModelRc::default());
     refresh_index(ui);
+    refresh_apps(ui);
     restyle(ui);
     place(ui);
     let _ = ui.show();
@@ -223,9 +261,11 @@ fn find(ui: &SearchWindow, keep_selected: bool) {
         true => search_where(&index, &query, MAX_RESULTS, |_, is_dir| is_dir),
         false => search(&index, &query, MAX_RESULTS),
     };
-    let items: Vec<ResultItem> = found.iter().map(to_item).collect();
+    let files: Vec<ResultItem> = found.iter().map(to_item).collect();
+    let apps = APPS.with_borrow(|apps| apps::find(apps, &query, MAX_APPS).into_iter().map(app_item).collect::<Vec<_>>());
+    let (hits, items): (Vec<Hit>, Vec<ResultItem>) = apps.into_iter().chain(found.into_iter().zip(files)).unzip();
     let row = ui.get_selected() as usize;
-    let before = HITS.replace(found);
+    let before = HITS.replace(hits);
     ui.set_results(ModelRc::new(VecModel::from(items)));
     if keep_selected {
         let row = before.get(row).and_then(|old| HITS.with_borrow(|hits| hits.iter().position(|h| h.path == old.path)));
@@ -275,6 +315,7 @@ pub fn run(hidden: bool) -> Result<(), slint::PlatformError> {
     index.on_outdated(move || drop(weak.upgrade_in_event_loop(|ui| changed_soon(&ui))));
 
     start_indexing(&index, ui.as_weak());
+    refresh_apps(&ui);
 
     let weak = ui.as_weak();
     ui.on_query_changed(move |_| {
@@ -286,7 +327,8 @@ pub fn run(hidden: bool) -> Result<(), slint::PlatformError> {
     let weak = ui.as_weak();
     ui.on_activate(move |i, ctrl, shift, alt| {
         if let Some(path) = path_at(i) {
-            Action::from_mods(ctrl, shift, alt).run(&path);
+            let action = if path.starts_with(apps::FOLDER) { Action::Open } else { Action::from_mods(ctrl, shift, alt) };
+            action.run(&path);
         }
         if let Some(ui) = weak.upgrade() {
             hide(&ui);
@@ -294,7 +336,7 @@ pub fn run(hidden: bool) -> Result<(), slint::PlatformError> {
     });
 
     ui.on_copy_path(|i| {
-        if let Some(path) = path_at(i) {
+        if let Some(path) = path_at(i).filter(|p| !p.starts_with(apps::FOLDER)) {
             Action::Copy.run(&path);
         }
     });

@@ -1,11 +1,22 @@
 use std::os::windows::process::CommandExt;
 use std::path::Path;
 use std::process::Command;
+use windows::Win32::UI::Shell::ShellExecuteW;
+use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+use windows::core::HSTRING;
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 pub fn open(path: &str) {
+    if path.starts_with(crate::apps::FOLDER) {
+        return open_app(path);
+    }
     let _ = open::that_detached(path);
+}
+
+fn open_app(path: &str) {
+    let path = HSTRING::from(path);
+    unsafe { ShellExecuteW(None, None, &path, None, None, SW_SHOWNORMAL) };
 }
 
 /// Our own explorer when it is installed, otherwise the one from Windows.

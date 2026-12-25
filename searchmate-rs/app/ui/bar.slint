@@ -6,6 +6,7 @@ export struct ResultItem {
     path: string,
     badge: string,
     tint: color,
+    icon: image,
 }
 
 component ResultRow inherits Rectangle {
@@ -31,14 +32,18 @@ component ResultRow inherits Rectangle {
             alignment: center;
             Rectangle {
                 width: 30 * Theme.px;
-                height: 20 * Theme.px;
-                border-radius: 5px;
-                background: item.tint.with-alpha(Theme.dark ? 0.14 : 0.25);
-                Text {
-                    text: item.badge;
-                    color: Theme.dark ? item.tint : item.tint.darker(1.2);
-                    font-size: 8.5 * Theme.px;
-                    font-weight: 700;
+                height: 26 * Theme.px;
+                if item.icon.width > 0: Image { width: 100%; height: 100%; source: item.icon; image-fit: contain; }
+                if item.icon.width == 0: Rectangle {
+                    height: 20 * Theme.px;
+                    border-radius: 5px;
+                    background: item.tint.with-alpha(Theme.dark ? 0.14 : 0.25);
+                    Text {
+                        text: item.badge;
+                        color: Theme.dark ? item.tint : item.tint.darker(1.2);
+                        font-size: 8.5 * Theme.px;
+                        font-weight: 700;
+                    }
                 }
             }
         }
