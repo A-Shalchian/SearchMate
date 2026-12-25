@@ -1,4 +1,8 @@
-use std::path::PathBuf;
+use crate::listing::SortBy;
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+
+const MAX_SORTS: usize = 200;
 
 #[derive(Clone, Default, Debug, PartialEq)]
 pub struct Settings {
@@ -9,6 +13,15 @@ pub struct Settings {
     pub active: [usize; 2],
     pub pins: Vec<PathBuf>,
     pub recent: Vec<PathBuf>,
+    /// Sidebar groups that are folded up.
+    pub folded: Vec<String>,
+    /// Folders with an order of their own, the last changed one at the end.
+    pub sorts: Vec<(PathBuf, (SortBy, bool))>,
+}
+
+fn usual_sort(folder: &Path) -> (SortBy, bool) {
+    static DOWNLOADS: OnceLock<Option<PathBuf>> = OnceLock::new();
+    if DOWNLOADS.get_or_init(dirs::download_dir).as_deref() == Some(folder) { (SortBy::Added, false) } else { (SortBy::Name, true) }
 }
 
 fn file() -> Option<PathBuf> {
@@ -18,6 +31,19 @@ fn file() -> Option<PathBuf> {
 impl Settings {
     pub fn load() -> Settings {
         file().and_then(|f| std::fs::read_to_string(f).ok()).map(|text| Settings::parse(&text)).unwrap_or_default()
+    }
+
+    pub fn sort(&self, folder: &Path) -> (SortBy, bool) {
+        self.sorts.iter().find(|(path, _)| path == folder).map_or_else(|| usual_sort(folder), |(_, sort)| *sort)
+    }
+
+    pub fn set_sort(&mut self, folder: PathBuf, sort: (SortBy, bool)) {
+        self.sorts.retain(|(path, _)| *path != folder);
+        if sort != usual_sort(&folder) {
+            self.sorts.push((folder, sort));
+        }
+        let extra = self.sorts.len().saturating_sub(MAX_SORTS);
+        self.sorts.drain(..extra);
     }
 
     /// Written to a second file first, so a crash can't leave half a settings file.
@@ -43,6 +69,8 @@ impl Settings {
                 "right-active" => s.active[1] = value.parse().unwrap_or(0),
                 "pin" => s.pins.push(value.into()),
                 "recent" => s.recent.push(value.into()),
+                "sort" => s.sorts.extend(parse_sort(value)),
+                "folded" => s.folded.push(value.into()),
                 _ => {}
             }
         }
@@ -59,8 +87,21 @@ impl Settings {
                 out += &format!("{key}={}\n", path.display());
             }
         }
+        for (folder, (by, ascending)) in &self.sorts {
+            out += &format!("sort={},{ascending},{}\n", *by as usize, folder.display());
+        }
+        for group in &self.folded {
+            out += &format!("folded={group}\n");
+        }
         out
     }
+}
+
+fn parse_sort(text: &str) -> Option<(PathBuf, (SortBy, bool))> {
+    let mut parts = text.splitn(3, ',');
+    let by = *SortBy::ALL.get(parts.next()?.parse::<usize>().ok()?)?;
+    let ascending = parts.next()? == "true";
+    Some((parts.next()?.into(), (by, ascending)))
 }
 
 #[cfg(test)]
@@ -77,8 +118,22 @@ mod tests {
             active: [1, 0],
             pins: vec!["C:\\pin".into()],
             recent: vec!["C:\\seen".into()],
+            folded: vec!["Drives".into()],
+            sorts: vec![("C:\\a,b".into(), (SortBy::Added, false))],
         };
         assert_eq!(Settings::parse(&s.to_text()), s);
         assert_eq!(Settings::parse("junk\nview=x\n"), Settings::default());
+    }
+
+    #[test]
+    fn each_folder_keeps_its_own_order() {
+        let mut s = Settings::default();
+        let downloads = dirs::download_dir().unwrap();
+        assert_eq!(s.sort(&downloads), (SortBy::Added, false));
+        s.set_sort("C:\\a".into(), (SortBy::Size, false));
+        assert_eq!(s.sort(Path::new("C:\\a")), (SortBy::Size, false));
+        assert_eq!(s.sort(Path::new("C:\\b")), (SortBy::Name, true));
+        s.set_sort("C:\\a".into(), (SortBy::Name, true));
+        assert!(s.sorts.is_empty());
     }
 }

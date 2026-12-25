@@ -50,6 +50,7 @@ struct Cached {
 #[derive(Default)]
 pub struct Rows {
     items: RefCell<Rc<Vec<Item>>>,
+    pub show_added: Cell<bool>,
     base: RefCell<PathBuf>,
     selected: RefCell<BTreeSet<usize>>,
     cut: RefCell<HashSet<PathBuf>>,
@@ -254,7 +255,7 @@ impl Model for Rows {
             icon: self.icon(row, item),
             modified: match item.note.as_ref().or(item.folder.as_ref()) {
                 Some(folder) => folder.as_str().into(),
-                None => shell::format_time(item.modified).into(),
+                None => shell::format_time(if self.show_added.get() { item.added } else { item.modified }).into(),
             },
             size: if item.folder.is_some() || (item.is_dir && item.size == 0) { "".into() } else { shell::format_size(item.size).into() },
             selected: self.is_selected(row),

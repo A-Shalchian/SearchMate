@@ -167,7 +167,7 @@ component FilePane inherits Rectangle {
             padding-right: 8px;
             spacing: 10px;
             Header { horizontal-stretch: 1; label: "Name"; column: 0; sorted: root.searching ? -1 : root.sort-column; ascending: root.sort-ascending; clicked => { root.sort(0); } }
-            if root.show-date: Header { width: root.searching ? root.folder-w : root.date-w; label: root.searching ? "Folder" : "Date modified"; column: 1; sorted: root.searching ? -1 : root.sort-column; ascending: root.sort-ascending; clicked => { root.sort(1); } }
+            if root.show-date: Header { width: root.searching ? root.folder-w : root.date-w; label: root.searching ? "Folder" : root.sort-column == 3 ? "Date added" : "Date modified"; column: root.sort-column == 3 ? 3 : 1; sorted: root.searching ? -1 : root.sort-column; ascending: root.sort-ascending; clicked => { root.sort(root.sort-column == 3 ? 3 : 1); } }
             if root.show-size: Header { width: root.size-w; label: "Size"; column: 2; sorted: root.sort-column; ascending: root.sort-ascending; clicked => { root.sort(2); } }
         }
         if root.view == 0: Rectangle { height: 1px; background: Theme.ink(0.08); }
@@ -236,6 +236,13 @@ component FilePane inherits Rectangle {
                                 MenuItem { title: "Undo\u{9}Ctrl+Z"; activated => { root.command("undo"); } }
                                 MenuSeparator { }
                                 MenuItem { title: "Select all\u{9}Ctrl+A"; activated => { root.command("select-all"); } }
+                                Menu {
+                                    title: "Sort by";
+                                    MenuItem { title: "Latest added"; checkable: true; checked: root.sort-column == 3; activated => { root.sort(3); } }
+                                    MenuItem { title: "Name"; checkable: true; checked: root.sort-column == 0; activated => { root.sort(0); } }
+                                    MenuItem { title: "Date modified"; checkable: true; checked: root.sort-column == 1; activated => { root.sort(1); } }
+                                    MenuItem { title: "Size"; checkable: true; checked: root.sort-column == 2; activated => { root.sort(2); } }
+                                }
                                 MenuItem { title: "Refresh\u{9}F5"; activated => { root.command("refresh"); } }
                                 MenuSeparator { }
                                 MenuItem { title: "Copy path of this folder"; activated => { root.command("copy-folder-path"); } }
@@ -668,7 +675,8 @@ export component Explorer inherits Window {
                                 MenuItem { title: "Details\u{9}Ctrl+1"; checkable: true; checked: root.current-view == 0; activated => { root.set-view(0); } }
                                 MenuSeparator { }
                                 MenuItem { title: "Sort by name"; checkable: true; checked: root.current-sort == 0; activated => { root.sort(root.active-pane, 0); } }
-                                MenuItem { title: "Sort by date"; checkable: true; checked: root.current-sort == 1; activated => { root.sort(root.active-pane, 1); } }
+                                MenuItem { title: "Sort by date modified"; checkable: true; checked: root.current-sort == 1; activated => { root.sort(root.active-pane, 1); } }
+                                MenuItem { title: "Sort by latest added"; checkable: true; checked: root.current-sort == 3; activated => { root.sort(root.active-pane, 3); } }
                                 MenuItem { title: "Sort by size"; checkable: true; checked: root.current-sort == 2; activated => { root.sort(root.active-pane, 2); } }
                                 MenuSeparator { }
                                 MenuItem { title: "Show folder sizes"; checkable: true; checked: root.show-sizes; activated => { root.command("folder-sizes"); } }

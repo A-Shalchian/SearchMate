@@ -23,6 +23,7 @@ pub fn item(hit: Hit) -> Item {
         is_dir: hit.is_dir,
         size: 0,
         modified: 0,
+        added: 0,
         note: None,
     }
 }

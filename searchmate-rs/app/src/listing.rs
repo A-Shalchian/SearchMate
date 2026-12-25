@@ -13,16 +13,23 @@ pub struct Item {
     pub is_dir: bool,
     pub size: u64,
     pub modified: u64,
+    /// When it arrived in this folder's drive. A download can keep an old modified date.
+    pub added: u64,
     pub folder: Option<String>,
     /// Shown in place of the folder, for example the line where a text was found.
     pub note: Option<String>,
 }
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum SortBy {
     Name,
     Modified,
     Size,
+    Added,
+}
+
+impl SortBy {
+    pub const ALL: [SortBy; 4] = [SortBy::Name, SortBy::Modified, SortBy::Size, SortBy::Added];
 }
 
 pub fn read(dir: &Path, show_hidden: bool) -> io::Result<Vec<Item>> {
@@ -39,6 +46,7 @@ pub fn read(dir: &Path, show_hidden: bool) -> io::Result<Vec<Item>> {
             is_dir: attributes & DIRECTORY != 0,
             size: if attributes & DIRECTORY != 0 { 0 } else { meta.file_size() },
             modified: meta.last_write_time(),
+            added: meta.creation_time(),
             folder: None,
             note: None,
         });
@@ -60,9 +68,11 @@ pub fn sort(items: &mut [Item], by: SortBy, ascending: bool) {
             SortBy::Name => natural_cmp(&a.name, &b.name),
             SortBy::Modified => a.modified.cmp(&b.modified),
             SortBy::Size => a.size.cmp(&b.size),
+            SortBy::Added => a.added.cmp(&b.added),
         };
         let order = if ascending { order } else { order.reverse() };
-        b.is_dir.cmp(&a.is_dir).then(order).then_with(|| natural_cmp(&a.name, &b.name))
+        let folders_first = if by == SortBy::Added { Ordering::Equal } else { b.is_dir.cmp(&a.is_dir) };
+        folders_first.then(order).then_with(|| natural_cmp(&a.name, &b.name))
     });
 }
 
@@ -105,7 +115,7 @@ mod tests {
     use super::*;
 
     fn item(name: &str, is_dir: bool, size: u64) -> Item {
-        Item { name: name.into(), is_dir, size, modified: 0, folder: None, note: None }
+        Item { name: name.into(), is_dir, size, modified: 0, added: 0, folder: None, note: None }
     }
 
     fn names(items: &[Item]) -> Vec<&str> {
@@ -119,6 +129,14 @@ mod tests {
         assert_eq!(names(&v), ["zed", "File2", "file010", "file10"]);
         sort(&mut v, SortBy::Size, false);
         assert_eq!(names(&v), ["zed", "File2", "file010", "file10"]);
+    }
+
+    #[test]
+    fn latest_added_mixes_folders_and_files() {
+        let added = |name, is_dir, added| Item { added, ..item(name, is_dir, 0) };
+        let mut v = vec![added("old folder", true, 1), added("newest.zip", false, 9), added("new folder", true, 5)];
+        sort(&mut v, SortBy::Added, false);
+        assert_eq!(names(&v), ["newest.zip", "new folder", "old folder"]);
     }
 
     #[test]

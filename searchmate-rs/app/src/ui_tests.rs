@@ -358,6 +358,15 @@ fn browse_tabs_search_and_sleep() {
         std::fs::remove_dir_all(r.join("new")).unwrap();
         until("cleaned up", || names(&a).len() == 4).await;
 
+        let before = names(&a);
+        std::fs::write(r.join("zz.txt"), "").unwrap();
+        a.command("sort-added");
+        until("latest added first", || names(&a)[0] == "zz.txt").await;
+        assert_eq!(a.ui.get_left_sort_column(), 3);
+        std::fs::remove_file(r.join("zz.txt")).unwrap();
+        a.pane().sort_by(0);
+        until("names again", || names(&a) == before).await;
+
         a.command("folder-sizes");
         until("folder sizes", || a.pane().rows.items()[0].size == 1).await;
         a.command("folder-sizes");

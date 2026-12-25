@@ -48,7 +48,6 @@ pub struct Pane {
     pub renaming: RefCell<Option<PathBuf>>,
     pub after_load: RefCell<Option<String>>,
     pub status: RefCell<String>,
-    sort: Cell<(SortBy, bool)>,
     show_hidden: Cell<bool>,
     load_id: Cell<u64>,
     loading: Cell<bool>,
@@ -104,7 +103,6 @@ impl Pane {
             renaming: RefCell::default(),
             after_load: RefCell::default(),
             status: RefCell::default(),
-            sort: Cell::new((SortBy::Name, true)),
             show_hidden: Cell::new(false),
             load_id: Cell::new(0),
             loading: Cell::new(false),
@@ -253,7 +251,10 @@ impl Pane {
             });
             *self.watch.borrow_mut() = Some((path.clone(), watch));
         }
-        let (by, ascending) = self.sort.get();
+        let (by, ascending) = self.sort();
+        self.rows.show_added.set(by == SortBy::Added);
+        self.ui.set_sort_column(by as i32);
+        self.ui.set_sort_ascending(ascending);
         let sizes = self.sizes.borrow().clone();
         std::thread::spawn(move || {
             let started = Instant::now();
@@ -569,14 +570,17 @@ impl Pane {
 
     pub fn sort_by(&self, column: i32) {
         if self.searching() {
+    fn sort(&self) -> (SortBy, bool) {
+        app().settings.borrow().sort(&self.path())
+    }
+
             return;
         }
-        let by = [SortBy::Name, SortBy::Modified, SortBy::Size][column as usize];
-        let (current, ascending) = self.sort.get();
+        let by = SortBy::ALL[column as usize];
+        let (current, ascending) = self.sort();
         let ascending = if by == current { !ascending } else { by == SortBy::Name };
-        self.sort.set((by, ascending));
-        self.ui.set_sort_column(column);
-        self.ui.set_sort_ascending(ascending);
+        app().settings.borrow_mut().set_sort(self.path(), (by, ascending));
+        app().save_soon();
         self.refresh(false);
     }
 
@@ -640,7 +644,7 @@ impl Pane {
         }
         if done {
             *self.sizes_cancel.borrow_mut() = None;
-            if self.sort.get().0 == SortBy::Size && !self.searching() && self.renaming.borrow().is_none() {
+            if self.sort().0 == SortBy::Size && !self.searching() && self.renaming.borrow().is_none() {
                 self.load(Reveal::Same, false);
             } else {
                 self.measure_folders();

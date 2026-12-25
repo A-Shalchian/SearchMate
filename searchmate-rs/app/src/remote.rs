@@ -92,6 +92,7 @@ pub fn list(path: &Path, show_hidden: bool) -> io::Result<Vec<Item>> {
         is_dir: e.is_dir,
         size: if e.is_dir { 0 } else { e.size },
         modified: if e.modified == 0 { 0 } else { (e.modified + SECONDS_1601_TO_1970) * 10_000_000 },
+        added: 0,
         folder: None,
         note: None,
     };
