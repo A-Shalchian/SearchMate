@@ -1,0 +1,249 @@
+use crate::look::{self, Look};
+use crate::{SettingsWindow, Theme};
+use searchmate_core::config::{self, Config, TEXT_SIZES};
+use searchmate_core::inbox::{self, Ask, Start};
+use searchmate_core::update::{self, Update};
+use searchmate_core::{glass, hotkey, index, shell, system};
+use serde_json::{Value, json};
+use slint::platform::Key;
+use slint::winit_030::{EventResult, WinitWindowAccessor};
+use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
+use std::cell::{Cell, RefCell};
+use std::path::PathBuf;
+
+const THEMES: [&str; 3] = ["system", "light", "dark"];
+
+thread_local! {
+    static WINDOW: RefCell<Option<SettingsWindow>> = const { RefCell::new(None) };
+    static FOUND: RefCell<Option<Update>> = const { RefCell::new(None) };
+}
+
+fn with_window(f: impl FnOnce(&SettingsWindow)) {
+    if let Some(ui) = WINDOW.with_borrow(|w| w.as_ref().map(ComponentHandle::clone_strong)) {
+        f(&ui);
+    }
+}
+
+/// Runs in a program of its own, so its memory is free again when it closes.
+pub fn run() -> Result<(), slint::PlatformError> {
+    let raise = |_| {
+        let _ = slint::invoke_from_event_loop(|| {
+            with_window(|ui| {
+                ui.window().with_winit_window(|w| glass::bring_forward(glass::hwnd(w)));
+            })
+        });
+    };
+    let start = inbox::start(inbox::SETTINGS, &Ask::Nothing, raise);
+    if matches!(start, Start::Sent) {
+        return Ok(());
+    }
+    crate::pick_renderer()?;
+    let ui = SettingsWindow::new()?;
+    WINDOW.set(Some(ui.clone_strong()));
+    connect(&ui);
+    refresh(&ui);
+    let _watch = look::on_change(|| with_window(refresh));
+    let styled = Cell::new(false);
+    ui.window().on_winit_window_event(move |window, event| {
+        if !styled.replace(true) {
+            glass::sharp_icon(&window.window_handle(), glass::SEARCH_ICON);
+            Look::now().dress(&window.window_handle());
+        }
+        if matches!(event, slint::winit_030::winit::event::WindowEvent::Focused(true)) {
+            with_window(refresh);
+        }
+        EventResult::Propagate
+    });
+    let done = ui.run();
+    drop(start);
+    done
+}
+
+fn connect(ui: &SettingsWindow) {
+    ui.on_set_switch(|key, on| match key.as_str() {
+        "startup" => {
+            let done = system::program().map(|exe| system::start_with_windows(&exe, on));
+            say(done.unwrap_or_else(|| Err(std::io::Error::other("SearchMate.exe is missing"))));
+        }
+        "main-explorer" => {
+            std::thread::spawn(move || {
+                let done = system::use_as_main_explorer(on);
+                let _ = slint::invoke_from_event_loop(move || say(done));
+            });
+        }
+        key => save(key, json!(on)),
+    });
+    ui.on_set_choice(|key, i| match key.as_str() {
+        "theme" => save("theme", json!(THEMES[i as usize])),
+        _ => save("textSize", json!(TEXT_SIZES[i as usize])),
+    });
+    ui.on_set_position(|spot| save("position", json!(spot.as_str())));
+    ui.on_keys(|text, ctrl, shift, alt, win| change_hotkey(&text, [ctrl, shift, alt, win]));
+    ui.on_add_folder(|| {
+        let owner = WINDOW.with_borrow(|w| w.as_ref().and_then(|ui| ui.window().with_winit_window(|w| glass::hwnd(w)))).unwrap_or(0);
+        std::thread::spawn(move || {
+            let Some(folder) = shell::pick_folder(owner) else { return };
+            let _ = slint::invoke_from_event_loop(move || {
+                let mut folders = folders(&config::load());
+                if !folders.contains(&folder) {
+                    folders.push(folder);
+                    save("searchPaths", json!(folders));
+                }
+            });
+        });
+    });
+    ui.on_remove_folder(|i| {
+        let mut folders = folders(&config::load());
+        if folders.len() == 1 {
+            return with_window(|ui| ui.set_problem("At least one folder has to stay.".into()));
+        }
+        if (i as usize) < folders.len() {
+            folders.remove(i as usize);
+            save("searchPaths", json!(folders));
+        }
+    });
+    ui.on_add_skipped(|name| {
+        let (name, mut names) = (name.trim().to_owned(), config::load().excludes);
+        if !name.is_empty() && !names.contains(&name) {
+            names.push(name);
+            save("excludePatterns", json!(names));
+        }
+    });
+    ui.on_remove_skipped(|i| {
+        let mut names = config::load().excludes;
+        if (i as usize) < names.len() {
+            names.remove(i as usize);
+            save("excludePatterns", json!(names));
+        }
+    });
+    ui.on_clear_recent(|| save("recentSearches", json!([])));
+    ui.on_update(update_clicked);
+    ui.on_leave(|| drop(slint::quit_event_loop()));
+}
+
+fn folders(config: &Config) -> Vec<PathBuf> {
+    if config.paths.is_empty() { index::default_roots() } else { config.paths.clone() }
+}
+
+fn save(key: &str, value: Value) {
+    say(config::set(key, value));
+}
+
+fn say(done: std::io::Result<()>) {
+    with_window(|ui| {
+        ui.set_problem(done.err().map(|e| format!("Can't save this. {e}")).unwrap_or_default().into());
+        refresh(ui);
+    });
+}
+
+fn refresh(ui: &SettingsWindow) {
+    let config = config::load();
+    let list = |all: Vec<String>| ModelRc::new(VecModel::from(all.into_iter().map(SharedString::from).collect::<Vec<_>>()));
+    ui.set_hotkey(config.hotkey.replace("Control", "Ctrl").replace("Super", "Win").as_str().into());
+    ui.set_folders(list(folders(&config).iter().map(|p| p.to_string_lossy().into_owned()).collect()));
+    ui.set_skipped(list(config.excludes));
+    ui.set_only_folders(config.only_folders);
+    ui.set_remember(config.remember);
+    ui.set_recent_count(config.recent.len() as i32);
+    ui.set_theme(config.theme as i32);
+    ui.set_text_size(TEXT_SIZES.iter().position(|&s| s == config.text).unwrap_or(1) as i32);
+    ui.set_glass(config.glass);
+    ui.set_position(config.position.into());
+    ui.set_startup(system::starts_with_windows());
+    ui.set_main_explorer(system::is_main_explorer());
+    ui.set_version(update::VERSION.into());
+    let look = Look::now();
+    look.paint(ui.global::<Theme>());
+    ui.window().with_winit_window(|w| look.dress(&w));
+}
+
+/// The name that the hotkey library understands, or why the keys can't be used.
+fn hotkey_name(text: &str, [ctrl, shift, alt, win]: [bool; 4]) -> Result<Option<String>, &'static str> {
+    let modifiers = [Key::Control, Key::ControlR, Key::Shift, Key::ShiftR, Key::Alt, Key::AltGr, Key::Meta, Key::MetaR];
+    if text.is_empty() || modifiers.into_iter().any(|k| SharedString::from(k) == text) {
+        return Ok(None);
+    }
+    let functions = [
+        Key::F1, Key::F2, Key::F3, Key::F4, Key::F5, Key::F6, Key::F7, Key::F8, Key::F9, Key::F10, Key::F11, Key::F12,
+    ];
+    let function = functions.into_iter().position(|k| SharedString::from(k) == text).map(|i| format!("F{}", i + 1));
+    let key = match (&function, text) {
+        (Some(name), _) => name.clone(),
+        (_, " ") => "Space".into(),
+        (_, t) if t.len() == 1 && (t.as_bytes()[0].is_ascii_alphanumeric() || "`-=[]\\;',./".contains(t)) => t.to_uppercase(),
+        _ => return Err("Use a letter, a number, Space or an F key"),
+    };
+    if !(ctrl || alt || win) && function.is_none() {
+        return Err("Hold Ctrl, Alt or Win as well, or that key would stop working everywhere else");
+    }
+    let held = [(ctrl, "Control"), (shift, "Shift"), (alt, "Alt"), (win, "Super")];
+    let mut parts: Vec<&str> = held.into_iter().filter(|h| h.0).map(|h| h.1).collect();
+    parts.push(&key);
+    Ok(Some(parts.join("+")))
+}
+
+fn change_hotkey(text: &str, held: [bool; 4]) {
+    let note = |text: &str| with_window(|ui| ui.set_hotkey_note(text.into()));
+    let name = match hotkey_name(text, held) {
+        Ok(Some(name)) => name,
+        Ok(None) => return,
+        Err(why) => return note(why),
+    };
+    // Taken for a moment only, to see whether another app has these keys.
+    let free = name.eq_ignore_ascii_case(&config::load().hotkey) || hotkey::register(&name).is_ok();
+    if !free {
+        return note("Windows or another app uses these keys. Try others.");
+    }
+    note("");
+    save("hotkey", json!(name));
+}
+
+fn update_clicked() {
+    with_window(|ui| ui.set_update_busy(true));
+    let found = FOUND.with_borrow(|f| f.clone());
+    let say = |text: String, button: &'static str| {
+        with_window(|ui| {
+            ui.set_update_busy(false);
+            ui.set_update_text(text.into());
+            ui.set_update_button(button.into());
+        })
+    };
+    if let Some(new) = found {
+        with_window(|ui| ui.set_update_text("Downloading…".into()));
+        std::thread::spawn(move || {
+            let done = update::install(&new);
+            let _ = slint::invoke_from_event_loop(move || match done {
+                Ok(()) => drop(slint::quit_event_loop()),
+                Err(e) => say(format!("Update failed. {e}"), "Try again"),
+            });
+        });
+        return;
+    }
+    std::thread::spawn(move || {
+        let found = update::check();
+        let _ = slint::invoke_from_event_loop(move || match found {
+            Ok(Some(new)) => {
+                say(format!("Version {} is ready", new.version), "Install");
+                FOUND.set(Some(new));
+            }
+            Ok(None) => say("You have the newest version".into(), "Check again"),
+            Err(e) => say(format!("Can't check right now. {e}"), "Try again"),
+        });
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn keys_become_names_that_can_be_registered() {
+        let name = |text: &str, held| hotkey_name(text, held);
+        assert_eq!(name(" ", [true, false, false, false]), Ok(Some("Control+Space".into())));
+        assert_eq!(name("K", [true, true, false, false]), Ok(Some("Control+Shift+K".into())));
+        assert_eq!(name(&SharedString::from(Key::F8), [false; 4]), Ok(Some("F8".into())));
+        assert_eq!(name(&SharedString::from(Key::Control), [true, false, false, false]), Ok(None));
+        assert!(name("k", [false, true, false, false]).is_err(), "Shift+K is a normal capital letter");
+        assert!(name("!", [true, true, false, false]).is_err());
+    }
+}

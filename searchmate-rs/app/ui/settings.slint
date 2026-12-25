@@ -1,0 +1,287 @@
+import { Palette, ScrollView } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { Glyph, ToolButton, Field, TextButton } from "parts.slint";
+
+component Card inherits Rectangle {
+    in property <string> title;
+    border-radius: 8px;
+    background: Theme.ink(0.05);
+    VerticalLayout {
+        padding: 14px;
+        spacing: 10px;
+        Text { text: root.title; color: Theme.ink(0.92); font-size: 14 * Theme.px; font-weight: 600; }
+        @children
+    }
+}
+
+component Line inherits HorizontalLayout {
+    in property <string> label;
+    in property <string> note;
+    in property <length> tallest: 32px;
+    spacing: 14px;
+    min-height: tallest;
+    VerticalLayout {
+        horizontal-stretch: 1;
+        alignment: center;
+        spacing: 2px;
+        Text { text: root.label; color: Theme.ink(0.86); wrap: word-wrap; }
+        if root.note != "": Text { text: root.note; color: Theme.ink(0.55); font-size: 11.5 * Theme.px; wrap: word-wrap; }
+    }
+    VerticalLayout {
+        alignment: center;
+        @children
+    }
+}
+
+component Switch inherits Rectangle {
+    in property <bool> on;
+    in property <string> label;
+    callback toggled(bool);
+    width: 40px;
+    height: 22px;
+    border-radius: 11px;
+    border-width: keys.has-focus ? 2px : 0px;
+    border-color: Theme.ink(0.6);
+    background: root.on ? Theme.accent : Theme.ink(0.2);
+    animate background { duration: 100ms; }
+    accessible-role: switch;
+    accessible-label: root.label;
+    accessible-checkable: true;
+    accessible-checked: root.on;
+    accessible-action-default => { root.toggled(!root.on); }
+    Rectangle {
+        x: root.on ? parent.width - self.width - 3px : 3px;
+        width: 16px;
+        height: 16px;
+        border-radius: 8px;
+        background: #ffffff;
+        animate x { duration: 100ms; }
+    }
+    keys := FocusScope {
+        key-pressed(e) => {
+            if (e.text == " " || e.text == Key.Return) {
+                root.toggled(!root.on);
+                return accept;
+            }
+            reject
+        }
+    }
+    TouchArea { clicked => { root.toggled(!root.on); } }
+}
+
+component Choices inherits HorizontalLayout {
+    in property <[string]> names;
+    in property <int> chosen;
+    callback pick(int);
+    spacing: 4px;
+    for name[i] in root.names: TextButton { text: name; primary: i == root.chosen; clicked => { root.pick(i); } }
+}
+
+component Entry inherits Rectangle {
+    in property <string> text;
+    callback removed();
+    height: 30px;
+    border-radius: 5px;
+    background: Theme.ink(0.05);
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 2px;
+        Text { horizontal-stretch: 1; text: root.text; color: Theme.ink(0.86); overflow: elide; vertical-alignment: center; }
+        VerticalLayout {
+            alignment: center;
+            ToolButton { width: 26px; height: 26px; label: "Remove " + root.text; glyph: "\u{e711}"; glyph-size: 9px; clicked => { root.removed(); } }
+        }
+    }
+}
+
+export component SettingsWindow inherits Window {
+    in property <string> hotkey;
+    in property <string> hotkey-note;
+    in property <[string]> folders;
+    in property <[string]> skipped;
+    in property <bool> only-folders;
+    in property <bool> remember;
+    in property <int> recent-count;
+    in property <int> theme;
+    in property <int> text-size;
+    in property <bool> glass;
+    in property <string> position;
+    in property <bool> startup;
+    in property <bool> main-explorer;
+    in property <string> version;
+    in property <string> update-text;
+    in property <string> update-button: "Check for updates";
+    in property <bool> update-busy;
+    in property <string> problem;
+    in-out property <length> scroll <=> page.content-y;
+
+    callback set-switch(string, bool);
+    callback set-choice(string, int);
+    callback set-position(string);
+    callback keys(string, bool, bool, bool, bool);
+    callback add-folder();
+    callback remove-folder(int);
+    callback add-skipped(string);
+    callback remove-skipped(int);
+    callback clear-recent();
+    callback update();
+    callback leave();
+
+    title: "SearchMate settings";
+    icon: @image-url("../../assets/icon.png");
+    background: transparent;
+    preferred-width: 640px;
+    preferred-height: 720px;
+    min-width: 520px;
+    min-height: 360px;
+    default-font-size: 13 * Theme.px;
+
+    init => { Palette.color-scheme = Theme.dark ? ColorScheme.dark : ColorScheme.light; }
+    property <bool> dark: Theme.dark;
+    changed dark => { Palette.color-scheme = root.dark ? ColorScheme.dark : ColorScheme.light; }
+
+    Rectangle { background: Theme.base.with-alpha(Theme.glass ? (Theme.dark ? 0.6 : 0.78) : 1); }
+
+    FocusScope {
+        key-pressed(e) => {
+            if (e.text == Key.Escape) {
+                root.leave();
+                return accept;
+            }
+            reject
+        }
+        page := ScrollView {
+            VerticalLayout {
+                padding: 18px;
+                spacing: 12px;
+                alignment: start;
+
+                if root.problem != "": Text { text: root.problem; color: Theme.bad; wrap: word-wrap; }
+
+                Card {
+                    title: "Search bar";
+                    Line {
+                        label: "Shortcut";
+                        note: capture.has-focus ? "Press the new keys now. Esc keeps the old ones." : root.hotkey-note;
+                        Rectangle {
+                            width: 190px;
+                            height: 32px;
+                            border-radius: 5px;
+                            border-width: 1px;
+                            border-color: capture.has-focus ? Theme.accent : Theme.ink(0.14);
+                            background: Theme.ink(0.05);
+                            accessible-role: button;
+                            accessible-label: "Shortcut, " + root.hotkey + ". Press to change it.";
+                            accessible-action-default => { capture.focus(); }
+                            Text { text: capture.has-focus ? "Press keys…" : root.hotkey; color: Theme.ink(0.92); }
+                            capture := FocusScope {
+                                focus-on-tab-navigation: false;
+                                key-pressed(e) => {
+                                    if (e.text == Key.Escape) {
+                                        self.clear-focus();
+                                    } else {
+                                        root.keys(e.text, e.modifiers.control, e.modifiers.shift, e.modifiers.alt, e.modifiers.meta);
+                                    }
+                                    accept
+                                }
+                            }
+                            TouchArea { clicked => { capture.focus(); } }
+                        }
+                    }
+                    Line {
+                        label: "Place on the screen";
+                        tallest: 70px;
+                        VerticalLayout {
+                            spacing: 3px;
+                            for row in [["top-left", "top", "top-right"], ["", "center", ""], ["bottom-left", "bottom", "bottom-right"]]: HorizontalLayout {
+                                spacing: 3px;
+                                for spot in row: Rectangle {
+                                    width: 34px;
+                                    height: 20px;
+                                    border-radius: 4px;
+                                    background: spot == root.position ? Theme.accent : spot-touch.has-hover ? Theme.ink(0.2) : Theme.ink(0.1);
+                                    visible: spot != "";
+                                    accessible-role: button;
+                                    accessible-label: spot;
+                                    accessible-checked: spot == root.position;
+                                    accessible-action-default => { root.set-position(spot); }
+                                    spot-touch := TouchArea { enabled: spot != ""; clicked => { root.set-position(spot); } }
+                                }
+                            }
+                        }
+                    }
+                    Line {
+                        label: "Show only folders";
+                        Switch { label: "Show only folders"; on: root.only-folders; toggled(on) => { root.set-switch("onlyFolders", on); } }
+                    }
+                    Line {
+                        label: "Remember my searches";
+                        note: root.recent-count == 0 ? "Nothing saved yet" : root.recent-count + " saved on this computer only";
+                        HorizontalLayout {
+                            spacing: 10px;
+                            alignment: end;
+                            TextButton { text: "Clear"; enabled: root.recent-count > 0; clicked => { root.clear-recent(); } }
+                            VerticalLayout {
+                                alignment: center;
+                                Switch { label: "Remember my searches"; on: root.remember; toggled(on) => { root.set-switch("rememberSearches", on); } }
+                            }
+                        }
+                    }
+                }
+
+                Card {
+                    title: "Folders to search";
+                    for folder[i] in root.folders: Entry { text: folder; removed => { root.remove-folder(i); } }
+                    HorizontalLayout {
+                        alignment: start;
+                        TextButton { text: "Add a folder"; clicked => { root.add-folder(); } }
+                    }
+                    Text { text: "Leave out everything named"; color: Theme.ink(0.86); }
+                    for name[i] in root.skipped: Entry { text: name; removed => { root.remove-skipped(i); } }
+                    skip-field := Field {
+                        placeholder: "Type a name and press Enter";
+                        accepted(name) => {
+                            root.add-skipped(name);
+                            self.text = "";
+                        }
+                    }
+                }
+
+                Card {
+                    title: "Look";
+                    Line {
+                        label: "Theme";
+                        Choices { names: ["Same as Windows", "Light", "Dark"]; chosen: root.theme; pick(i) => { root.set-choice("theme", i); } }
+                    }
+                    Line {
+                        label: "Text size";
+                        Choices { names: ["Small", "Normal", "Large", "Extra large"]; chosen: root.text-size; pick(i) => { root.set-choice("textSize", i); } }
+                    }
+                    Line {
+                        label: "See-through windows";
+                        Switch { label: "See-through windows"; on: root.glass; toggled(on) => { root.set-switch("glass", on); } }
+                    }
+                }
+
+                Card {
+                    title: "Windows";
+                    Line {
+                        label: "Start with Windows";
+                        note: "Needed for the shortcut to work right after you turn the computer on";
+                        Switch { label: "Start with Windows"; on: root.startup; toggled(on) => { root.set-switch("startup", on); } }
+                    }
+                    Line {
+                        label: "Main file explorer";
+                        note: "Win+E and folders from other apps open in SearchMate";
+                        Switch { label: "Main file explorer"; on: root.main-explorer; toggled(on) => { root.set-switch("main-explorer", on); } }
+                    }
+                    Line {
+                        label: "Version " + root.version;
+                        note: root.update-text;
+                        TextButton { text: root.update-button; enabled: !root.update-busy; clicked => { root.update(); } }
+                    }
+                }
+            }
+        }
+    }
+}

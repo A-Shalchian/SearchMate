@@ -637,6 +637,7 @@ export component Explorer inherits Window {
                         edited(t) => { root.search(t); }
                     }
                     ToolButton { glyph: "\u{e756}"; clicked => { root.command("palette"); } }
+                    ToolButton { glyph: "\u{e713}"; clicked => { root.command("settings"); } }
                     TextButton { width: 96 * Theme.px; height: 32px; text: root.scope; clicked => { root.command("scope"); } }
                 }
             }

@@ -47,6 +47,7 @@ const COMMANDS: &[(&str, &str, &str)] = &[
     ("Show blue files", "tag:blue", "tag-show-5"),
     ("Show purple files", "tag:purple", "tag-show-6"),
     ("Connect to a server (SFTP)", "sftp://", "server"),
+    ("Settings", "Ctrl+,", "settings"),
     ("Refresh", "F5", "refresh"),
     ("Details view", "Ctrl+1", "view-0"),
     ("List view", "Ctrl+2", "view-1"),

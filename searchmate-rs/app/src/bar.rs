@@ -300,6 +300,14 @@ pub fn run(hidden: bool) -> Result<(), slint::PlatformError> {
     });
 
     let weak = ui.as_weak();
+    ui.on_open_settings(move || {
+        let _ = system::open_settings();
+        if let Some(ui) = weak.upgrade() {
+            hide(&ui);
+        }
+    });
+
+    let weak = ui.as_weak();
     ui.on_dismiss(move || {
         if let Some(ui) = weak.upgrade() {
             hide(&ui);
@@ -356,6 +364,7 @@ pub fn run(hidden: bool) -> Result<(), slint::PlatformError> {
             TrayCommand::OpenExplorer => {
                 let _ = system::open_explorer(None);
             }
+            TrayCommand::Settings => drop(system::open_settings()),
             TrayCommand::Startup => toggle_startup(),
             TrayCommand::MainExplorer => toggle_main_explorer(),
             TrayCommand::Update => update_clicked(),

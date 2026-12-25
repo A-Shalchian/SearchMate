@@ -6,6 +6,7 @@ use tray_icon::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIc
 pub enum TrayCommand {
     Open,
     OpenExplorer,
+    Settings,
     RebuildIndex,
     Startup,
     MainExplorer,
@@ -41,6 +42,7 @@ impl Tray {
 pub fn create(tooltip: &str, on_command: impl Fn(TrayCommand) + Send + Sync + 'static) -> Result<Tray, String> {
     let open = MenuItem::new("Open SearchMate", true, None);
     let explorer = MenuItem::new("Open file explorer", true, None);
+    let settings = MenuItem::new("Settings", true, None);
     let rebuild = MenuItem::new("Rebuild index", true, None);
     let startup = CheckMenuItem::new("Start with Windows", true, false, None);
     let main_explorer = CheckMenuItem::new("Use as main file explorer (Win+E)", true, false, None);
@@ -48,7 +50,7 @@ pub fn create(tooltip: &str, on_command: impl Fn(TrayCommand) + Send + Sync + 's
     let quit = MenuItem::new("Quit", true, None);
     let menu = Menu::new();
     let (a, b, c) = (PredefinedMenuItem::separator(), PredefinedMenuItem::separator(), PredefinedMenuItem::separator());
-    menu.append_items(&[&open, &explorer, &a, &startup, &main_explorer, &b, &rebuild, &update, &c, &quit]).map_err(|e| e.to_string())?;
+    menu.append_items(&[&open, &explorer, &settings, &a, &startup, &main_explorer, &b, &rebuild, &update, &c, &quit]).map_err(|e| e.to_string())?;
 
     let size = crate::glass::small_icon_size();
     let icon = tray_icon::Icon::from_resource(crate::glass::SEARCH_ICON, Some((size, size))).map_err(|e| e.to_string())?;
@@ -71,6 +73,7 @@ pub fn create(tooltip: &str, on_command: impl Fn(TrayCommand) + Send + Sync + 's
     let commands: Vec<(MenuId, TrayCommand)> = vec![
         (open.id().clone(), TrayCommand::Open),
         (explorer.id().clone(), TrayCommand::OpenExplorer),
+        (settings.id().clone(), TrayCommand::Settings),
         (rebuild.id().clone(), TrayCommand::RebuildIndex),
         (startup.id().clone(), TrayCommand::Startup),
         (main_explorer.id().clone(), TrayCommand::MainExplorer),

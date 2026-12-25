@@ -18,6 +18,7 @@ mod remote;
 mod report;
 mod rows;
 mod settings;
+mod settings_window;
 #[cfg(feature = "shots")]
 mod shots;
 mod space_map;
@@ -317,6 +318,11 @@ impl App {
             "report-apply" => self.apply_report(),
             "server" => self.ask_for_server(),
             "palette" => self.open_palette(),
+            "settings" => {
+                if let Err(e) = system::open_settings() {
+                    pane.note(format!("Can't open the settings. {e}"));
+                }
+            }
             "palette-close" => self.close_palette(),
             "search-inside" => pane.search_inside(),
             "hidden" => pane.toggle_hidden(),
@@ -436,6 +442,7 @@ impl App {
                 "l" => self.ui.invoke_focus_address(),
                 "h" => pane.toggle_hidden(),
                 "k" => self.command("palette"),
+                "," => self.command("settings"),
                 "e" => self.command("vscode"),
                 "`" => self.command("terminal"),
                 "n" if shift => self.command("new-folder"),
@@ -799,6 +806,7 @@ fn main() -> Result<(), slint::PlatformError> {
             return Ok(());
         }
         [arg, rest @ ..] if arg == system::EXPLORER_ARG => return explorer(rest),
+        [arg] if arg == system::SETTINGS_ARG => return settings_window::run(),
         [arg, ..] if arg == NEW_WINDOW => return explorer(&args),
         [arg] if arg == "--undo-windows-settings" => {
             if let Ok(exe) = std::env::current_exe() {
