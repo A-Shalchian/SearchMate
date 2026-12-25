@@ -31,6 +31,14 @@ pub struct Look {
     pub zoom: f32,
 }
 
+/// SEARCHMATE_AT=x,y opens the windows at that spot, so testing can stay away from the main screen.
+pub fn place_for_testing(window: &slint::Window) {
+    let at = std::env::var("SEARCHMATE_AT").ok();
+    if let Some((x, y)) = at.as_deref().and_then(|at| at.split_once(',')).and_then(|(x, y)| Some((x.parse().ok()?, y.parse().ok()?))) {
+        window.set_position(slint::PhysicalPosition::new(x, y));
+    }
+}
+
 impl Look {
     pub fn now() -> Look {
         let config = config::load();

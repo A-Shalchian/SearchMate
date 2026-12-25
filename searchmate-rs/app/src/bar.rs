@@ -187,6 +187,7 @@ fn place(ui: &SearchWindow) {
         };
         w.set_outer_position(slint::winit_030::winit::dpi::PhysicalPosition::new(x, y));
     });
+    look::place_for_testing(ui.window());
 }
 
 /// Another window or an older version changed the settings file.

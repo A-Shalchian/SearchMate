@@ -59,6 +59,7 @@ pub fn run() -> Result<(), slint::PlatformError> {
         }
         EventResult::Propagate
     });
+    look::place_for_testing(ui.window());
     let done = ui.run();
     drop(start);
     done

@@ -1027,6 +1027,7 @@ fn explorer(args: &[String]) -> Result<(), slint::PlatformError> {
     }
     #[cfg(feature = "shots")]
     shots::listen();
+    look::place_for_testing(app.ui.window());
     app.ui.show()?;
     slint::run_event_loop()
 }
