@@ -141,7 +141,7 @@ component FilePane inherits Rectangle {
         return floor(y / row-h) * columns + column-at(x) < rows.length ? floor(y / row-h) * columns + column-at(x) : -1;
     }
 
-    property <[length]> row-heights: [30 * Theme.px, 28 * Theme.px, 64 * Theme.px, 76px + 40 * Theme.px, 144px + 40 * Theme.px, 272px + 40 * Theme.px];
+    property <[length]> row-heights: [30 * Theme.px, 28 * Theme.px, 64 * Theme.px, 80px + 40 * Theme.px, 144px + 40 * Theme.px, 272px + 40 * Theme.px];
     property <[length]> cell-widths: [0px, 250px, 250px, 112px, 168px, 284px];
     property <[length]> icon-sizes: [18px, 18px, 44px, 64px, 128px, 256px];
     property <length> row-h: row-heights[view];
@@ -366,7 +366,7 @@ component FilePane inherits Rectangle {
                                                 }
                                                 if i != root.renaming: Text {
                                                     accessible-role: none;
-                                                    vertical-stretch: 1;
+                                                    height: root.row-h - root.icon-size - 20px;
                                                     text: item.name;
                                                     color: item.cut ? Theme.ink(0.5) : Theme.ink(0.92);
                                                     font-size: 12 * Theme.px;
