@@ -34,6 +34,7 @@ pub mod tags;
 pub mod tray;
 pub mod unpack;
 pub mod update;
+pub mod verbs;
 pub mod watch;
 pub mod win_e;
 pub mod winmenu;

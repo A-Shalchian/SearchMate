@@ -9,7 +9,7 @@ use searchmate_core::index::Filter;
 use searchmate_core::watch::Watch;
 use searchmate_core::query::Query;
 use searchmate_core::tags::Tags;
-use searchmate_core::{Index, actions, metrics, shell, sizes};
+use searchmate_core::{Index, actions, metrics, shell, sizes, verbs};
 use slint::{ComponentHandle, ModelRc, Timer, VecModel};
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
@@ -366,6 +366,9 @@ impl Pane {
         let only = if let [row] = selected[..] { Some(&items[row]) } else { None };
         self.ui.set_zip_selected(only.is_some_and(|i| !i.is_dir && searchmate_core::unpack::is_archive(&i.name)));
         self.ui.set_folder_selected(only.is_some_and(|i| i.is_dir));
+        let file_here = only.filter(|i| !i.is_dir && !remote::is_away(&self.path()));
+        self.ui.set_program_selected(file_here.is_some_and(|i| verbs::is_program(&i.name)));
+        self.ui.set_picture_selected(file_here.is_some_and(|i| verbs::is_picture(&i.name)));
         if self.searching() {
             if let Some(path) = only.filter(|i| i.note.is_some()).and_then(|_| self.rows.path(selected[0])) {
                 self.note(path.to_string_lossy());

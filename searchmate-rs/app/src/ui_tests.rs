@@ -334,6 +334,17 @@ fn browse_tabs_search_and_sleep() {
         press(&a, &[], Key::Escape);
         press(&a, &[Key::Control], "z");
         until("undo new file", || !r.join("New file.txt").exists() && names(&a).len() == 4).await;
+        let keep = names(&a);
+        a.pane().select(keep.iter().position(|n| n == "notes.txt").unwrap());
+        a.command("duplicate");
+        until("duplicate", || picked(&a) == ["notes - Copy.txt"]).await;
+        press(&a, &[Key::Control], "z");
+        until("undo duplicate", || names(&a) == keep).await;
+        a.pane().select(keep.iter().position(|n| n == "notes.txt").unwrap());
+        a.command("shortcut");
+        until("shortcut", || picked(&a) == ["notes.txt - Shortcut.lnk"] && a.ui.get_left_program_selected()).await;
+        press(&a, &[Key::Control], "z");
+        until("undo shortcut", || names(&a) == keep).await;
         a.pane().rows.select([2, 3]);
         a.pane().selection_changed();
 

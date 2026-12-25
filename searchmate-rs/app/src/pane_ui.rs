@@ -107,6 +107,14 @@ impl PaneUi {
         pick!(self, set_left_folder_selected, set_right_folder_selected, value)
     }
 
+    pub fn set_program_selected(&self, value: bool) {
+        pick!(self, set_left_program_selected, set_right_program_selected, value)
+    }
+
+    pub fn set_picture_selected(&self, value: bool) {
+        pick!(self, set_left_picture_selected, set_right_picture_selected, value)
+    }
+
     pub fn set_drop_row(&self, value: i32) {
         pick!(self, set_left_drop_row, set_right_drop_row, value)
     }

@@ -2,7 +2,7 @@ use crate::pane::{Pane, Reveal};
 use crate::remote::{self, is_away};
 use crate::{App, count, on_ui_thread, with_app};
 use searchmate_core::fileops::{self, Mode, Progress, Report};
-use searchmate_core::{actions, archive, bulk, clipboard, glass, metrics, shell};
+use searchmate_core::{actions, archive, bulk, clipboard, glass, metrics, shell, verbs};
 use slint::winit_030::WinitWindowAccessor;
 use slint::{ComponentHandle, Timer};
 use std::cell::{Cell, RefCell};
@@ -302,6 +302,53 @@ impl App {
 
     pub fn new_file(&self) {
         self.create("file", fileops::new_file);
+    }
+
+    /// Copies next to the original. Windows' own "- Copy" name is used.
+    pub fn duplicate(&self) {
+        let sources = self.pane().selected_paths();
+        if let Some(dest) = sources.first().and_then(|p| p.parent()).map(Path::to_path_buf) {
+            self.start(Job::Paste { sources, dest, mode: Mode::Copy });
+        }
+    }
+
+    pub fn send_to_folder(&self, mode: Mode) {
+        let (sources, owner) = (self.pane().selected_paths(), self.window_handle());
+        if sources.is_empty() {
+            return;
+        }
+        std::thread::spawn(move || {
+            if let Some(dest) = shell::pick_folder(owner) {
+                on_ui_thread(move |app| app.start(Job::Paste { sources, dest, mode }));
+            }
+        });
+    }
+
+    pub fn create_shortcuts(&self) {
+        let (paths, side) = (self.pane().selected_paths(), self.pane().side);
+        std::thread::spawn(move || {
+            let made: Result<Vec<PathBuf>, _> = paths.iter().map(|p| verbs::create_shortcut(p)).collect();
+            on_ui_thread(move |app| match made {
+                Ok(made) => {
+                    if let Some(first) = made.first() {
+                        app.panes[side].after_change(Reveal::Names(vec![name_of(first)]), "");
+                    }
+                    app.remember(Undo::Create(made));
+                }
+                Err(e) => app.panes[side].note(format!("Can't make a shortcut here. {e}")),
+            });
+        });
+    }
+
+    /// Runs something that shows a window of Windows, and says so when it fails.
+    pub fn with_windows(&self, what: &'static str, run: fn(&Path, isize) -> std::io::Result<()>) {
+        let (path, owner) = (self.pane().selected_paths().into_iter().next(), self.window_handle());
+        let Some(path) = path else { return };
+        std::thread::spawn(move || {
+            if let Err(e) = run(&path, owner) {
+                on_ui_thread(move |app| app.note(format!("Can't {what}. {e}")));
+            }
+        });
     }
 
     fn create(&self, what: &'static str, make: fn(&Path) -> std::io::Result<PathBuf>) {

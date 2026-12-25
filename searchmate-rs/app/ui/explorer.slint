@@ -89,6 +89,8 @@ component FilePane inherits Rectangle {
     in property <int> selection-count;
     in property <bool> zip-selected;
     in property <bool> folder-selected;
+    in property <bool> program-selected;
+    in property <bool> picture-selected;
     // Where a drag would land: a row, -1 for this folder, -2 for nowhere.
     in property <int> drop-row: -2;
     out property <int> page-rows: max(1, floor(list.height / row-h) - 1);
@@ -172,18 +174,34 @@ component FilePane inherits Rectangle {
                             enabled: false;
                             Menu {
                                 MenuItem { title: "Open"; activated => { root.command("open"); } }
+                                MenuItem { title: "Open with\u{2026}"; enabled: root.selection-count == 1 && !root.folder-selected; activated => { root.command("open-with"); } }
+                                if root.program-selected: MenuItem { title: "Run as administrator"; activated => { root.command("run-as-admin"); } }
                                 MenuItem { title: "Open in new tab"; enabled: root.selection-count == 1; activated => { root.command("open-in-tab"); } }
+                                if root.folder-selected: MenuItem { title: "Open in new window"; activated => { root.command("open-in-window"); } }
+                                Menu {
+                                    title: "Open in";
+                                    MenuItem { title: "VS Code\u{9}Ctrl+E"; activated => { root.command("vscode"); } }
+                                    MenuItem { title: "Terminal\u{9}Ctrl+`"; activated => { root.command("terminal"); } }
+                                    MenuItem { title: "Windows Explorer"; activated => { root.command("windows-explorer"); } }
+                                }
                                 MenuSeparator { }
                                 MenuItem { title: "Cut\u{9}Ctrl+X"; activated => { root.command("cut"); } }
                                 MenuItem { title: "Copy\u{9}Ctrl+C"; activated => { root.command("copy"); } }
                                 MenuItem { title: "Paste\u{9}Ctrl+V"; activated => { root.command("paste"); } }
+                                MenuItem { title: "Duplicate"; activated => { root.command("duplicate"); } }
+                                MenuItem { title: "Copy to folder\u{2026}"; activated => { root.command("copy-to"); } }
+                                MenuItem { title: "Move to folder\u{2026}"; activated => { root.command("move-to"); } }
+                                MenuItem { title: "Copy path\u{9}Ctrl+Shift+C"; activated => { root.command("copy-path"); } }
+                                MenuItem { title: "Copy name"; activated => { root.command("copy-name"); } }
                                 MenuSeparator { }
                                 MenuItem { title: root.selection-count > 1 ? "Rename all\u{9}F2" : "Rename\u{9}F2"; activated => { root.command("rename"); } }
                                 MenuItem { title: "Move to Recycle Bin\u{9}Del"; activated => { root.command("recycle"); } }
                                 MenuSeparator { }
                                 MenuItem { title: "Compress to ZIP"; activated => { root.command("zip"); } }
-                                MenuItem { title: "Extract"; enabled: root.zip-selected; activated => { root.command("unzip"); } }
-                                MenuItem { title: "Pin to sidebar"; enabled: root.folder-selected; activated => { root.command("pin"); } }
+                                if root.zip-selected: MenuItem { title: "Extract"; activated => { root.command("unzip"); } }
+                                MenuItem { title: "Create shortcut"; activated => { root.command("shortcut"); } }
+                                if root.folder-selected: MenuItem { title: "Pin to sidebar"; activated => { root.command("pin"); } }
+                                if root.picture-selected: MenuItem { title: "Set as desktop background"; activated => { root.command("wallpaper"); } }
                                 Menu {
                                     title: "Color tag";
                                     MenuItem { title: "Red"; activated => { root.command("tag-1"); } }
@@ -196,11 +214,7 @@ component FilePane inherits Rectangle {
                                     MenuItem { title: "None"; activated => { root.command("tag-0"); } }
                                 }
                                 MenuSeparator { }
-                                MenuItem { title: "Copy path\u{9}Ctrl+Shift+C"; activated => { root.command("copy-path"); } }
-                                MenuItem { title: "Open in VS Code\u{9}Ctrl+E"; activated => { root.command("vscode"); } }
-                                MenuItem { title: "Open in Terminal\u{9}Ctrl+`"; activated => { root.command("terminal"); } }
-                                MenuItem { title: "Show in Windows Explorer"; activated => { root.command("windows-explorer"); } }
-                                MenuSeparator { }
+                                MenuItem { title: "Properties\u{9}Alt+Enter"; enabled: root.selection-count == 1; activated => { root.command("properties"); } }
                                 MenuItem { title: "Show more options"; activated => { root.command("windows-menu"); } }
                             }
                         }
@@ -214,6 +228,10 @@ component FilePane inherits Rectangle {
                                 MenuSeparator { }
                                 MenuItem { title: "Select all\u{9}Ctrl+A"; activated => { root.command("select-all"); } }
                                 MenuItem { title: "Refresh\u{9}F5"; activated => { root.command("refresh"); } }
+                                MenuSeparator { }
+                                MenuItem { title: "Copy path of this folder"; activated => { root.command("copy-folder-path"); } }
+                                MenuItem { title: "Open in Terminal"; activated => { root.command("terminal"); } }
+                                MenuItem { title: "Properties"; activated => { root.command("folder-properties"); } }
                             }
                         }
                         empty := TouchArea {
@@ -380,6 +398,8 @@ export component Explorer inherits Window {
     in property <int> left-selection-count <=> left.selection-count;
     in property <bool> left-zip-selected <=> left.zip-selected;
     in property <bool> left-folder-selected <=> left.folder-selected;
+    in property <bool> left-program-selected <=> left.program-selected;
+    in property <bool> left-picture-selected <=> left.picture-selected;
     in property <int> left-drop-row <=> left.drop-row;
     out property <int> left-page-rows <=> left.page-rows;
     out property <int> left-columns <=> left.columns;
@@ -397,6 +417,8 @@ export component Explorer inherits Window {
     in property <int> right-selection-count <=> right.selection-count;
     in property <bool> right-zip-selected <=> right.zip-selected;
     in property <bool> right-folder-selected <=> right.folder-selected;
+    in property <bool> right-program-selected <=> right.program-selected;
+    in property <bool> right-picture-selected <=> right.picture-selected;
     in property <int> right-drop-row <=> right.drop-row;
     out property <int> right-page-rows <=> right.page-rows;
     out property <int> right-columns <=> right.columns;

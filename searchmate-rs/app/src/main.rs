@@ -25,8 +25,9 @@ mod space_map;
 mod tab;
 
 use pane::{Pane, Reveal, Step};
+use searchmate_core::fileops::Mode;
 use searchmate_core::inbox::{self, Ask, Inbox, Start};
-use searchmate_core::{actions, inside, dragdrop, drive, glass, icon::Rgba, idle, metrics, shell, system, winmenu};
+use searchmate_core::{actions, inside, dragdrop, drive, glass, icon::Rgba, idle, metrics, shell, system, verbs, winmenu};
 use settings::Settings;
 use slint::platform::Key;
 use slint::winit_030::{EventResult, WinitWindowAccessor, winit::event::{MouseScrollDelta, WindowEvent}};
@@ -273,7 +274,7 @@ impl App {
 
     fn command(&self, name: &str) {
         let pane = self.pane();
-        if remote::is_away(&pane.path()) && matches!(name, "new-file" | "terminal" | "vscode" | "windows-menu" | "windows-explorer") {
+        if remote::is_away(&pane.path()) && matches!(name, "new-file" | "terminal" | "vscode" | "windows-menu" | "windows-explorer" | "open-with" | "run-as-admin" | "shortcut" | "wallpaper" | "properties" | "folder-properties" | "copy-to" | "move-to" | "duplicate") {
             return pane.note("This works only for files on this computer");
         }
         match name {
@@ -295,6 +296,26 @@ impl App {
             "rename" => pane.start_rename(),
             "new-folder" => self.new_folder(),
             "new-file" => self.new_file(),
+            "duplicate" => self.duplicate(),
+            "copy-to" => self.send_to_folder(Mode::Copy),
+            "move-to" => self.send_to_folder(Mode::Move),
+            "shortcut" => self.create_shortcuts(),
+            "open-with" => self.with_windows("open this", verbs::open_with),
+            "run-as-admin" => self.with_windows("run this", verbs::run_as_admin),
+            "wallpaper" => self.with_windows("use this picture", |path, _| verbs::set_wallpaper(path)),
+            "properties" | "folder-properties" => {
+                let selected = if name == "properties" { pane.selected_paths().into_iter().next() } else { None };
+                if !verbs::properties(&selected.unwrap_or_else(|| pane.path()), self.window_handle()) {
+                    pane.note("Can't show the properties");
+                }
+            }
+            "copy-folder-path" => actions::copy_path(&pane.path().to_string_lossy()),
+            "copy-name" => {
+                let names: Vec<String> = pane.selected_paths().iter().map(|p| tab::title(p)).collect();
+                if !names.is_empty() {
+                    actions::copy_path(&names.join("\r\n"));
+                }
+            }
             "undo" => self.undo(),
             "cancel" => self.cancel_job(),
             "select-all" => pane.select_all(),
@@ -362,6 +383,7 @@ impl App {
                 let path = path.to_string_lossy();
                 match name {
                     "open-in-tab" => pane.open_in_tab(row),
+                    "open-in-window" => self.new_window(PathBuf::from(&*path)),
                     "windows-explorer" => actions::show_in_explorer(&path),
                     _ => {}
                 }
@@ -466,6 +488,7 @@ impl App {
                 _ if is(Key::LeftArrow) => self.command("back"),
                 _ if is(Key::RightArrow) => self.command("forward"),
                 _ if is(Key::UpArrow) => self.command("up"),
+                _ if is(Key::Return) => self.command("properties"),
                 _ => return false,
             }
             return true;
