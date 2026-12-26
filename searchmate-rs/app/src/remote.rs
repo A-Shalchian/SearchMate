@@ -406,8 +406,7 @@ fn look_at(path: &Path) -> io::Result<Look> {
 
 /// Gets a copy to open. It is read-only, because changes to it would not go back.
 pub fn fetch(source: &Path, owner: isize, progress: &Progress) -> Report {
-    let id = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos();
-    let folder = std::env::temp_dir().join("SearchMate").join(id.to_string());
+    let folder = copies().join(since_1970().as_nanos().to_string());
     if let Err(e) = std::fs::create_dir_all(&folder) {
         return Report { failed: vec![(source.to_path_buf(), e.to_string())], ..Default::default() };
     }
@@ -427,6 +426,48 @@ pub fn fetch(source: &Path, owner: isize, progress: &Progress) -> Report {
         report.finished = vec![(source.to_path_buf(), copy)];
     }
     report
+}
+
+/// Holds one folder for each copy that was opened, named after the time.
+fn copies() -> PathBuf {
+    std::env::temp_dir().join("SearchMate")
+}
+
+fn since_1970() -> Duration {
+    SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default()
+}
+
+/// Removes the copies `fetch` made more than a day ago. Files that are still open stay, and so do files
+/// that are not read-only, because the user put those there.
+pub fn remove_old_copies() {
+    const KEPT: Duration = Duration::from_secs(24 * 60 * 60);
+    remove_copies_before(&copies(), since_1970().saturating_sub(KEPT));
+}
+
+fn remove_copies_before(copies: &Path, time: Duration) {
+    for folder in std::fs::read_dir(copies).into_iter().flatten().flatten() {
+        let made = folder.file_name().to_string_lossy().parse::<u128>();
+        if !made.is_ok_and(|made| made < time.as_nanos()) || !folder.file_type().is_ok_and(|t| t.is_dir()) {
+            continue;
+        }
+        for file in std::fs::read_dir(folder.path()).into_iter().flatten().flatten() {
+            let Ok(meta) = file.metadata() else { continue };
+            if !meta.is_file() || !meta.permissions().readonly() {
+                continue;
+            }
+            let set = |readonly: bool| {
+                let mut rights = meta.permissions();
+                rights.set_readonly(readonly);
+                let _ = std::fs::set_permissions(file.path(), rights);
+            };
+            set(false);
+            if std::fs::remove_file(file.path()).is_err() {
+                set(true);
+            }
+        }
+        // Refuses a folder that still has anything in it.
+        let _ = std::fs::remove_dir(folder.path());
+    }
 }
 
 impl App {
@@ -499,6 +540,31 @@ mod tests {
         assert!(report.failed.len() == 1 && report.finished.is_empty() && report.parts.tops.is_empty(), "{report:?}");
         drop(locked);
         std::fs::remove_dir(root.join("in\\link")).unwrap();
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn only_old_untouched_copies_are_removed() {
+        let root = std::env::temp_dir().join(format!("sm-copies-{}", std::process::id()));
+        let make = |folder: &str, file: &str, readonly: bool| {
+            let path = root.join(folder).join(file);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, "x").unwrap();
+            let mut rights = path.metadata().unwrap().permissions();
+            rights.set_readonly(readonly);
+            std::fs::set_permissions(&path, rights).unwrap();
+            path
+        };
+        let (old, mine) = (make("100", "a.txt", true), make("200", "mine.txt", false));
+        let (new, other) = (make("900", "new.txt", true), make("other", "b.txt", true));
+        remove_copies_before(&root, Duration::from_nanos(500));
+        assert!(!old.parent().unwrap().exists() && mine.exists() && new.exists() && other.exists());
+        remove_copies_before(&root, Duration::from_nanos(1000));
+        assert!(!new.parent().unwrap().exists());
+        let mut rights = other.metadata().unwrap().permissions();
+        #[allow(clippy::permissions_set_readonly_false)]
+        rights.set_readonly(false);
+        std::fs::set_permissions(&other, rights).unwrap();
         std::fs::remove_dir_all(root).unwrap();
     }
 

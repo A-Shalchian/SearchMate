@@ -1039,6 +1039,7 @@ fn explorer(args: &[String]) -> Result<(), slint::PlatformError> {
 
     let _watch = look::on_change(|| with_app(|app| app.restyle()));
     app.load_places();
+    std::thread::spawn(remote::remove_old_copies);
     let view = app.settings.borrow().view;
     for pane in app.panes.iter().filter(|p| p.visible()) {
         pane.set_view(view);
