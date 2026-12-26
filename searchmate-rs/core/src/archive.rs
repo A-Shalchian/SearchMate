@@ -1,6 +1,7 @@
 use crate::unpack;
 use crate::fileops::{Progress, Report, check_name, exists, free_space, real};
 use rayon::prelude::*;
+use std::collections::HashSet;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufReader, BufWriter, Cursor, Read, Seek, Write};
 use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
@@ -66,10 +67,14 @@ pub fn compress(sources: &[PathBuf], progress: &Progress) -> Report {
 
 fn write_zip(sources: &[PathBuf], target: &Path, progress: &Progress, report: &mut Report) -> Result<(), (bool, io::Error)> {
     let (mut dirs, mut files) = (Vec::new(), Vec::new());
-    let mut queue: Vec<(PathBuf, String)> = sources
-        .iter()
-        .filter_map(|s| Some((s.clone(), s.file_name()?.to_string_lossy().into_owned())))
-        .collect();
+    let mut taken = HashSet::new();
+    let mut queue: Vec<(PathBuf, String)> = Vec::new();
+    for source in sources {
+        let Some(name) = source.file_name() else { continue };
+        let name = numbered(&name.to_string_lossy(), source.is_dir(), |n| taken.contains(&n.to_lowercase()));
+        taken.insert(name.to_lowercase());
+        queue.push((source.clone(), name));
+    }
     while let Some((path, name)) = queue.pop() {
         let meta = match fs::symlink_metadata(real(&path)) {
             Ok(meta) if !meta.is_symlink() => meta,
@@ -234,12 +239,14 @@ pub fn extract_here(archive: &Path, progress: &Progress) -> Report {
 }
 
 fn free_beside(target: PathBuf, is_dir: bool) -> PathBuf {
-    if !exists(&target) {
-        return target;
-    }
-    let name = target.file_name().unwrap_or_default().to_string_lossy().into_owned();
-    let (stem, ending) = crate::bulk::split_name(&name, is_dir);
-    (2..).map(|n| target.with_file_name(format!("{stem} ({n}){ending}"))).find(|p| !exists(p)).expect("the counter never runs out")
+    let name = target.file_name().unwrap_or_default().to_string_lossy();
+    target.with_file_name(numbered(&name, is_dir, |n| exists(&target.with_file_name(n))))
+}
+
+fn numbered(name: &str, is_dir: bool, taken: impl Fn(&str) -> bool) -> String {
+    let (stem, ending) = crate::bulk::split_name(name, is_dir);
+    let nth = |n: u32| if n == 1 { name.to_owned() } else { format!("{stem} ({n}){ending}") };
+    (1..).map(nth).find(|n| !taken(n)).expect("the counter never runs out")
 }
 
 /// Extracts into a new folder named after the archive. Nothing outside that folder is written.
@@ -384,6 +391,24 @@ mod tests {
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(&root).unwrap();
         root
+    }
+
+    #[test]
+    fn files_with_the_same_name_all_get_into_the_zip() {
+        let root = folder("twins");
+        let paths = ["one\\notes.txt", "two\\Notes.txt", "three\\notes (2).txt"].map(|n| root.join(n));
+        for path in &paths {
+            fs::create_dir(path.parent().unwrap()).unwrap();
+            fs::write(path, path.to_string_lossy().as_bytes()).unwrap();
+        }
+        let report = compress(&paths, &Progress::default());
+        assert!(report.failed.is_empty(), "{:?}", report.failed);
+        let mut zip = ZipArchive::new(File::open(&report.finished[0].1).unwrap()).unwrap();
+        for (name, path) in ["notes.txt", "Notes (2).txt", "notes (2) (2).txt"].iter().zip(&paths) {
+            assert_eq!(io::read_to_string(zip.by_name(name).unwrap()).unwrap(), path.to_string_lossy());
+        }
+        drop(zip);
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
