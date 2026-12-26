@@ -1,4 +1,5 @@
 use crate::{App, Span, highlight, on_ui_thread, rows, with_app};
+use searchmate_core::fileops::{misread, real};
 use searchmate_core::play::Player;
 use searchmate_core::{pages::Pdf, shell};
 use slint::{ComponentHandle, Image, ModelRc, SharedString, Timer, VecModel};
@@ -195,11 +196,13 @@ pub fn read(path: &Path) -> Content {
             Some(lines) => Content::Code(lines),
             None => Content::Text(text),
         },
+        None if misread(path) => Content::Picture(None),
         None => Content::Picture(shell::thumbnail(&path.to_string_lossy(), MAX_PX)),
     }
 }
 
 pub fn describe(path: &Path) -> String {
+    let path = &real(path);
     let Ok(meta) = path.metadata() else { return String::new() };
     let what = if meta.is_dir() {
         std::fs::read_dir(path).map(|d| crate::count(d.count(), "item")).unwrap_or_default()
@@ -214,7 +217,7 @@ pub fn read_text(path: &Path) -> Option<String> {
         return None;
     }
     let mut data = Vec::new();
-    std::fs::File::open(path).ok()?.take(TEXT_BYTES).read_to_end(&mut data).ok()?;
+    std::fs::File::open(real(path)).ok()?.take(TEXT_BYTES).read_to_end(&mut data).ok()?;
     let text = match &data[..] {
         [] => return None,
         [0xFF, 0xFE, rest @ ..] => {

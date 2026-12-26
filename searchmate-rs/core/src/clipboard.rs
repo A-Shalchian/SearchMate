@@ -1,3 +1,4 @@
+use crate::fileops::{misread, plain, real};
 use crate::shell::wide;
 use std::path::PathBuf;
 use std::ptr::null_mut;
@@ -56,6 +57,8 @@ pub fn set_files(paths: &[PathBuf], cut: bool) -> bool {
     let mut bytes =
         unsafe { std::slice::from_raw_parts(&header as *const _ as *const u8, size_of::<DROPFILES>()) }.to_vec();
     for path in paths {
+        // Other apps would take the wrong file for a name that ends in a dot. They refuse this form of it.
+        let path = if misread(path) { real(path) } else { path.clone() };
         bytes.extend(path.as_os_str().encode_wide().chain(Some(0)).flat_map(u16::to_le_bytes));
     }
     bytes.extend([0, 0]);
@@ -81,7 +84,8 @@ pub fn files() -> Option<(Vec<PathBuf>, bool)> {
                 let len = DragQueryFileW(drop as _, i, null_mut(), 0) as usize;
                 let mut name = vec![0u16; len + 1];
                 DragQueryFileW(drop as _, i, name.as_mut_ptr(), name.len() as u32);
-                PathBuf::from(<std::ffi::OsString as std::os::windows::ffi::OsStringExt>::from_wide(&name[..len]))
+                let path = PathBuf::from(<std::ffi::OsString as std::os::windows::ffi::OsStringExt>::from_wide(&name[..len]));
+                plain(&path)
             })
             .collect();
         let effect = GetClipboardData(effect_format());

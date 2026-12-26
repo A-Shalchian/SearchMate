@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
 /// Total size of everything inside a folder. Links are not followed, so nothing is counted twice.
 pub fn folder_size(dir: &Path, cancel: &AtomicBool) -> u64 {
-    let Ok(entries) = std::fs::read_dir(dir) else { return 0 };
+    let Ok(entries) = std::fs::read_dir(crate::fileops::real(dir)) else { return 0 };
     if cancel.load(Relaxed) {
         return 0;
     }

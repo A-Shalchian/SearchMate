@@ -1,4 +1,4 @@
-use searchmate_core::recycle_bin;
+use searchmate_core::{fileops, recycle_bin};
 use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::io;
@@ -50,6 +50,9 @@ impl SortBy {
 }
 
 pub fn read(dir: &Path, show_hidden: bool) -> io::Result<Vec<Item>> {
+    if fileops::misread(dir) {
+        return Err(io::Error::other(fileops::ODD_NAME));
+    }
     let mut items = Vec::new();
     for entry in std::fs::read_dir(dir)?.flatten() {
         let Ok(meta) = entry.metadata() else { continue };

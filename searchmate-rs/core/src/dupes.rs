@@ -53,6 +53,9 @@ fn collect(dir: &Path, min: u64, files: &Mutex<HashMap<u64, Vec<PathBuf>>>, work
     let mut folders = Vec::new();
     for entry in entries.flatten() {
         let Ok(meta) = entry.metadata() else { continue };
+        if crate::fileops::misread(Path::new(&entry.file_name())) {
+            continue;
+        }
         if meta.is_dir() {
             if !SKIP.iter().any(|s| *s == entry.file_name()) {
                 folders.push(entry.path());

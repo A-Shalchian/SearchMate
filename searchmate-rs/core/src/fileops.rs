@@ -810,6 +810,7 @@ mod tests {
                 assert!(!exists(&root.join(odd)), "{deleted:?}");
             } else {
                 assert!(deleted.failed[0].1 == ODD_NAME && exists(&root.join(odd)), "{deleted:?}");
+                assert!(crate::dragdrop::data_object(&[root.join(odd)]).is_err() && !crate::actions::open(&root.join(odd).to_string_lossy()));
             }
             assert!(root.join("report").exists());
         }

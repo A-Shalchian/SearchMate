@@ -1,5 +1,6 @@
 use rayon::prelude::*;
 use std::collections::BTreeMap;
+use crate::fileops::real;
 use std::fs::{File, Metadata};
 use std::io::Read;
 use std::os::windows::fs::MetadataExt;
@@ -37,7 +38,7 @@ pub fn folders(left: &Path, right: &Path, cancel: &AtomicBool) -> std::io::Resul
 }
 
 fn list(dir: &Path) -> std::io::Result<BTreeMap<String, (PathBuf, Metadata)>> {
-    std::fs::read_dir(dir)?
+    std::fs::read_dir(real(dir))?
         .map(|entry| entry.and_then(|e| Ok((e.file_name().to_string_lossy().to_lowercase(), (e.file_name().into(), e.metadata()?)))))
         .collect()
 }
@@ -85,7 +86,7 @@ fn differ(left: &Path, a: &Metadata, right: &Path, b: &Metadata) -> Option<Kind>
 }
 
 fn same_contents(a: &Path, b: &Path) -> bool {
-    let (Ok(mut a), Ok(mut b)) = (File::open(a), File::open(b)) else { return false };
+    let (Ok(mut a), Ok(mut b)) = (File::open(real(a)), File::open(real(b))) else { return false };
     let (mut x, mut y) = (vec![0u8; 64 << 10], vec![0u8; 64 << 10]);
     loop {
         match (fill(&mut a, &mut x), fill(&mut b, &mut y)) {

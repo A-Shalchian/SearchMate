@@ -45,7 +45,7 @@ impl Finder {
             return find(&text, &self.lower);
         }
         let mut data = Vec::new();
-        let mut file = std::fs::File::open(path).ok()?;
+        let mut file = std::fs::File::open(crate::fileops::real(path)).ok()?;
         Read::by_ref(&mut file).take(4096).read_to_end(&mut data).ok()?;
         if data.contains(&0) && !data.starts_with(&[0xFF, 0xFE]) && !data.starts_with(&[0xFE, 0xFF]) {
             return None;

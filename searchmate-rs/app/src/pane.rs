@@ -924,7 +924,9 @@ pub enum Step {
 }
 
 fn open_file(path: PathBuf) {
-    actions::open(&path.to_string_lossy());
+    if !actions::open(&path.to_string_lossy()) {
+        return app().note(fileops::ODD_NAME);
+    }
     app().used(path);
 }
 

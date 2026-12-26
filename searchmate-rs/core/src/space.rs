@@ -16,7 +16,7 @@ pub struct Node {
 /// Small files are counted in their folder's size but not kept, which keeps a whole drive in a few MB.
 pub fn scan(dir: &Path, name: String, cancel: &AtomicBool, seen: &AtomicU64) -> Node {
     let mut node = Node { name, is_dir: true, ..Node::default() };
-    let Ok(entries) = std::fs::read_dir(dir) else { return node };
+    let Ok(entries) = std::fs::read_dir(crate::fileops::real(dir)) else { return node };
     if cancel.load(Relaxed) {
         return node;
     }

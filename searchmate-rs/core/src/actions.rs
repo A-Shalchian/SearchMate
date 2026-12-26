@@ -1,3 +1,4 @@
+use crate::fileops::misread;
 use std::ffi::OsStr;
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -9,16 +10,22 @@ use windows::core::HSTRING;
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const CREATE_NEW_CONSOLE: u32 = 0x10;
 
-pub fn open(path: &str) {
+/// False when Windows would open another file.
+pub fn open(path: &str) -> bool {
     if path.starts_with(crate::apps::FOLDER) {
-        return start(path, None);
+        start(path, None);
+        return true;
     }
     let file = Path::new(path);
+    if misread(file) {
+        return false;
+    }
     if file.is_dir() {
         let _ = open::that_detached(path);
     } else {
         start(path, file.parent());
     }
+    true
 }
 
 /// Scripts and older programs look for their other files in the folder they start in.
@@ -40,6 +47,9 @@ pub fn show_in_explorer(path: &str) {
 }
 
 pub fn open_in_vscode(path: &str) {
+    if misread(Path::new(path)) {
+        return;
+    }
     if let Some(code) = std::env::var_os("PATH").and_then(|folders| find(&folders, &["code.exe", "code.cmd"])) {
         let _ = Command::new(code).arg(path).creation_flags(CREATE_NO_WINDOW).spawn();
     }
@@ -54,7 +64,11 @@ fn find(folders: &OsStr, names: &[&str]) -> Option<PathBuf> {
 pub fn open_terminal(path: &str) {
     let p = Path::new(path);
     let dir = if p.is_dir() { p } else { p.parent().unwrap_or(p) };
-    let wt = Command::new("wt").arg("-d").arg(dir).spawn();
+    if misread(dir) {
+        return;
+    }
+    // A plain semicolon starts a second command there.
+    let wt = Command::new("wt").arg("-d").arg(dir.to_string_lossy().replace(';', "\\;")).spawn();
     if wt.is_err() {
         // The full path, so that a file called cmd in that folder is never run.
         let system = std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into());
@@ -88,7 +102,7 @@ impl Action {
 
     pub fn run(&self, path: &str) {
         match self {
-            Action::Open => open(path),
+            Action::Open => drop(open(path)),
             Action::Explorer => show(path),
             Action::VsCode => open_in_vscode(path),
             Action::Terminal => open_terminal(path),

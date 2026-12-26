@@ -1,7 +1,7 @@
-use crate::fileops::Mode;
+use crate::fileops::{Mode, ODD_NAME, misread};
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
-use windows::Win32::Foundation::{HWND, POINT, POINTL};
+use windows::Win32::Foundation::{E_INVALIDARG, HWND, POINT, POINTL};
 use windows::Win32::Graphics::Gdi::ScreenToClient;
 use windows::Win32::System::Com::{
     CLSCTX_INPROC_SERVER, CoCreateInstance, DVASPECT_CONTENT, FORMATETC, IDataObject, TYMED_HGLOBAL,
@@ -18,7 +18,7 @@ use windows::Win32::UI::Shell::{
     BHID_DataObject, CLSID_DragDropHelper, DragQueryFileW, HDROP, IDropTargetHelper, ILFree,
     SHCreateShellItemArrayFromIDLists, SHDoDragDrop, SHParseDisplayName,
 };
-use windows::core::{HSTRING, Ref, Result, implement};
+use windows::core::{Error, HSTRING, Ref, Result, implement};
 
 pub fn data_object(paths: &[PathBuf]) -> Result<IDataObject> {
     shell_items(paths, |items| unsafe { items.BindToHandler(None, &BHID_DataObject) })
@@ -27,6 +27,9 @@ pub fn data_object(paths: &[PathBuf]) -> Result<IDataObject> {
 pub(crate) fn shell_items<T>(
     paths: &[PathBuf], f: impl FnOnce(windows::Win32::UI::Shell::IShellItemArray) -> Result<T>,
 ) -> Result<T> {
+    if paths.iter().any(|path| misread(path)) {
+        return Err(Error::new(E_INVALIDARG, ODD_NAME));
+    }
     let mut ids: Vec<*const ITEMIDLIST> = Vec::new();
     for path in paths {
         let mut id = std::ptr::null_mut();
