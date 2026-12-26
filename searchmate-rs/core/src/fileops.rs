@@ -1,6 +1,6 @@
 use rayon::prelude::*;
 use std::collections::HashSet;
-use std::ffi::c_void;
+use std::ffi::{OsStr, OsString, c_void};
 use std::fs;
 use std::io;
 use std::os::windows::ffi::OsStrExt;
@@ -9,7 +9,7 @@ use std::path::{Component, Path, PathBuf, Prefix};
 use std::ptr::{null, null_mut};
 use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
-use windows::Win32::Foundation::HWND;
+use windows::Win32::Foundation::{E_INVALIDARG, HWND};
 use windows::Win32::System::Com::{CLSCTX_ALL, CoCreateInstance, CoTaskMemFree};
 use windows::Win32::UI::Shell::{
     FILEOPERATION_FLAGS, FOF_ALLOWUNDO, FOF_NO_CONNECTED_ELEMENTS, FOF_NOCONFIRMATION, FOF_NOCONFIRMMKDIR,
@@ -76,24 +76,39 @@ pub struct Parts {
 type Pair = (PathBuf, PathBuf);
 
 pub(crate) fn wide_path(path: &Path) -> Vec<u16> {
-    let mut out: Vec<u16> = path.as_os_str().encode_wide().collect();
-    if out.len() >= 240 {
-        let prefix = match path.components().next() {
-            Some(Component::Prefix(p)) => p.kind(),
-            _ => Prefix::Disk(0),
-        };
-        match prefix {
-            Prefix::Disk(_) => out.splice(0..0, "\\\\?\\".encode_utf16()).for_each(drop),
-            Prefix::UNC(..) => out.splice(0..2, "\\\\?\\UNC\\".encode_utf16()).for_each(drop),
-            _ => {}
+    real(path).as_os_str().encode_wide().chain([0]).collect()
+}
+
+/// Windows drops a dot or a space at the end of a name, so `a.` would open `a`. With the prefix it takes the path as it is.
+fn is_odd(path: &Path) -> bool {
+    path.components().any(|c| matches!(c, Component::Normal(name) if check_name(&name.to_string_lossy()).is_err()))
+}
+
+/// The path in the form that always means exactly this file.
+pub(crate) fn real(path: &Path) -> PathBuf {
+    let mut parts = path.components();
+    let (Some(Component::Prefix(prefix)), Some(Component::RootDir)) = (parts.next(), parts.next()) else { return path.into() };
+    let mut out = OsString::from("\\\\?\\");
+    match prefix.kind() {
+        Prefix::Disk(letter) => out.push(format!("{}:", letter as char)),
+        Prefix::UNC(server, share) => {
+            for part in [OsStr::new("UNC\\"), server, OsStr::new("\\"), share] {
+                out.push(part);
+            }
         }
+        _ => return path.into(),
     }
-    out.push(0);
+    if path.components().any(|c| c == Component::ParentDir) || path.as_os_str().encode_wide().count() < 240 && !is_odd(path) {
+        return path.into();
+    }
+    out.push("\\");
+    let mut out = PathBuf::from(out);
+    out.extend(parts);
     out
 }
 
-pub(crate) fn exists(path: &Path) -> bool {
-    fs::symlink_metadata(path).is_ok()
+pub fn exists(path: &Path) -> bool {
+    fs::symlink_metadata(real(path)).is_ok()
 }
 
 fn free_copy_name(target: &Path, is_dir: bool) -> PathBuf {
@@ -120,7 +135,7 @@ pub fn plan(sources: &[PathBuf], dest: &Path, mode: Mode) -> Vec<Pair> {
             if source.parent() != Some(dest) {
                 return Some((source.clone(), target));
             }
-            (mode == Mode::Copy).then(|| (source.clone(), free_copy_name(&target, source.is_dir())))
+            (mode == Mode::Copy).then(|| (source.clone(), free_copy_name(&target, real(source).is_dir())))
         })
         .collect()
 }
@@ -172,7 +187,7 @@ pub fn transfer(pairs: Vec<Pair>, mode: Mode, owner: isize, progress: &Progress)
 /// Undoes a move, also one that stopped part way. `pairs` are (place now, old place).
 pub fn move_back(pairs: &[Pair], parts: &Parts, owner: isize, progress: &Progress) -> Report {
     for (home, _) in &parts.folders {
-        let _ = fs::create_dir_all(home);
+        let _ = fs::create_dir_all(real(home));
     }
     let files = parts.files.iter().map(|(home, now)| (now.clone(), home.clone()));
     let report = transfer(pairs.iter().cloned().chain(files).collect(), Mode::Move, owner, progress);
@@ -183,7 +198,7 @@ pub fn move_back(pairs: &[Pair], parts: &Parts, owner: isize, progress: &Progres
 /// remove_dir refuses a folder that still has anything in it.
 fn remove_empty(made: &[Pair]) {
     for (_, to) in made.iter().rev() {
-        let _ = fs::remove_dir(to);
+        let _ = fs::remove_dir(real(to));
     }
 }
 
@@ -199,9 +214,9 @@ fn same_file_new_case(from: &Path, to: &Path) -> bool {
 }
 
 fn inside_itself(from: &Path, to: &Path) -> bool {
-    let is_dir = fs::symlink_metadata(from).is_ok_and(|m| m.is_dir());
+    let is_dir = fs::symlink_metadata(real(from)).is_ok_and(|m| m.is_dir());
     is_dir
-        && match (from.canonicalize(), to.parent().map(Path::canonicalize)) {
+        && match (real(from).canonicalize(), to.parent().map(|p| real(p).canonicalize())) {
             (Ok(from), Some(Ok(parent))) => parent.starts_with(from),
             _ => false,
         }
@@ -224,7 +239,7 @@ struct Tree {
 /// None when the tree has a link in it: following one could copy the wrong files or never end.
 fn scan(from: &Path, to: &Path, root: usize) -> Option<Tree> {
     let mut tree = Tree { dirs: Vec::new(), files: Vec::new(), unreadable: Vec::new() };
-    let mut queue = vec![(from.to_path_buf(), to.to_path_buf(), fs::symlink_metadata(from))];
+    let mut queue = vec![(from.to_path_buf(), to.to_path_buf(), fs::symlink_metadata(real(from)))];
     while let Some((from, to, meta)) = queue.pop() {
         let meta = match meta {
             Ok(meta) => meta,
@@ -240,10 +255,10 @@ fn scan(from: &Path, to: &Path, root: usize) -> Option<Tree> {
             tree.files.push(File { from, to, size: meta.file_size(), modified: meta.last_write_time(), root });
             continue;
         }
-        match fs::read_dir(&from) {
+        match fs::read_dir(real(&from)) {
             Ok(entries) => {
                 for entry in entries.flatten() {
-                    queue.push((entry.path(), to.join(entry.file_name()), entry.metadata()));
+                    queue.push((from.join(entry.file_name()), to.join(entry.file_name()), entry.metadata()));
                 }
                 tree.dirs.push((from, to));
             }
@@ -348,7 +363,7 @@ fn copy_trees(pairs: Vec<Pair>, mode: Mode, progress: &Progress, report: &mut Re
         let stopped = |root: &usize| cancelled && incomplete.contains(root);
         for (root, dirs) in dirs.iter().enumerate().filter(|(root, _)| !handed_over.contains(root) && !stopped(root)) {
             for (from, _) in dirs.iter().rev() {
-                if fs::remove_dir(from).is_err() {
+                if fs::remove_dir(real(from)).is_err() {
                     failed_roots.insert(root);
                 }
             }
@@ -408,11 +423,12 @@ fn copy_file(f: &File, mode: Mode, progress: &Progress) -> io::Result<()> {
         return Err(io::Error::last_os_error());
     }
     if mode == Mode::Move {
-        let now = fs::symlink_metadata(&f.from)?;
-        if now.file_size() != f.size || now.last_write_time() != f.modified || fs::metadata(&f.to)?.file_size() != f.size {
+        let from = real(&f.from);
+        let now = fs::symlink_metadata(&from)?;
+        if now.file_size() != f.size || now.last_write_time() != f.modified || fs::metadata(real(&f.to))?.file_size() != f.size {
             return Err(io::Error::other("The file changed while it was being moved, so the original was kept"));
         }
-        fs::remove_file(&f.from)?;
+        fs::remove_file(from)?;
     }
     Ok(())
 }
@@ -466,6 +482,10 @@ fn operation(owner: isize, flags: FILEOPERATION_FLAGS) -> windows::core::Result<
 }
 
 fn shell_item(path: &Path) -> windows::core::Result<IShellItem> {
+    if is_odd(path) {
+        // Its own functions would take another file, the one without the dot or the space.
+        return Err(windows::core::Error::new(E_INVALIDARG, "Windows can't do this with such a name. Rename it first"));
+    }
     unsafe { SHCreateItemFromParsingName(&HSTRING::from(path), None) }
 }
 
@@ -601,7 +621,7 @@ pub fn restore(pairs: &[Pair]) -> Report {
             report.failed.push((home.clone(), "It is no longer in the Recycle Bin".into()));
             continue;
         };
-        let _ = home.parent().map(fs::create_dir_all);
+        let _ = home.parent().map(|p| fs::create_dir_all(real(p)));
         match rename(bin, home) {
             Ok(()) => {
                 let _ = fs::remove_file(note);
@@ -679,6 +699,31 @@ fn first_free(dir: &Path, stem: &str, ext: &str, create: impl Fn(&Path) -> io::R
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_name_that_ends_in_a_dot_or_a_space_is_its_own_file() {
+        let root = std::env::temp_dir().join(format!("sm-dots-{}", std::process::id()));
+        let _ = fs::remove_dir_all(real(&root));
+        fs::create_dir_all(root.join("to")).unwrap();
+        let read = |path: PathBuf| fs::read_to_string(real(&path)).ok();
+        for odd in ["report.", "report ", "aux"] {
+            fs::write(root.join("report"), "plain").unwrap();
+            fs::write(real(&root.join(odd)), odd).unwrap();
+            let to = root.join("to");
+            let copied = paste(&[root.join(odd)], &to, Mode::Copy, 0, &Progress::default());
+            assert!(copied.failed.is_empty() && !copied.used_windows, "{copied:?}");
+            assert_eq!(read(to.join(odd)).as_deref(), Some(odd));
+            rename(&root.join(odd), &root.join("new")).unwrap();
+            assert_eq!((read(root.join("new")).as_deref(), read(root.join("report")).as_deref()), (Some(odd), Some("plain")));
+            rename(&root.join("new"), &root.join(odd)).unwrap();
+            let deleted = delete(&[root.join(odd)], FOF_NOCONFIRMATION, 0);
+            assert!(deleted.failed[0].1.contains("Rename it first") && root.join("report").exists(), "{deleted:?}");
+        }
+        assert_eq!(real(Path::new("C:/a/b./c")), Path::new("\\\\?\\C:\\a\\b.\\c"));
+        assert_eq!(real(Path::new("\\\\pc\\share\\b.")), Path::new("\\\\?\\UNC\\pc\\share\\b."));
+        assert_eq!(real(Path::new("C:\\a\\..\\b.")), Path::new("C:\\a\\..\\b."));
+        fs::remove_dir_all(real(&root)).unwrap();
+    }
 
     #[test]
     fn a_missing_item_does_not_hold_up_the_others() {

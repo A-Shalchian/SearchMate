@@ -59,7 +59,7 @@ impl Job {
     /// For a job that undoes something: what it still has to do.
     fn not_undone(self, report: &Report) -> Option<Undo> {
         let done: HashSet<&PathBuf> = report.finished.iter().map(|(from, _)| from).collect();
-        let left = |path: &PathBuf| !done.contains(path) && exists(path);
+        let left = |path: &PathBuf| !done.contains(path) && fileops::exists(path);
         let turned = |pairs: Vec<(PathBuf, PathBuf)>| -> Vec<_> { pairs.into_iter().filter(|(now, _)| left(now)).map(|(now, old)| (old, now)).collect() };
         let undo = match self {
             Job::MoveBack(pairs, mut parts) => {
@@ -73,10 +73,6 @@ impl Job {
         };
         (!undo.is_empty()).then_some(undo)
     }
-}
-
-fn exists(path: &PathBuf) -> bool {
-    path.symlink_metadata().is_ok()
 }
 
 enum Undo {
@@ -156,7 +152,7 @@ impl App {
         if clipboard::files().is_none_or(|(now, cut)| !cut || now != sources) {
             return;
         }
-        let left: Vec<PathBuf> = if complete { Vec::new() } else { sources.iter().filter(|p| is_away(p) || exists(p)).cloned().collect() };
+        let left: Vec<PathBuf> = if complete { Vec::new() } else { sources.iter().filter(|p| is_away(p) || fileops::exists(p)).cloned().collect() };
         if left.is_empty() {
             clipboard::clear();
         } else if left.len() < sources.len() {
