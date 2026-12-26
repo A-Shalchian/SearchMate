@@ -84,6 +84,13 @@ fn is_odd(path: &Path) -> bool {
     path.components().any(|c| matches!(c, Component::Normal(name) if check_name(&name.to_string_lossy()).is_err()))
 }
 
+pub const ODD_NAME: &str = "Windows can't do this with such a name. Rename it first";
+
+/// Windows' own functions would take another file for such a path, the one without the dot or the space.
+pub fn misread(path: &Path) -> bool {
+    path.components().any(|c| matches!(c, Component::Normal(name) if name.to_string_lossy().ends_with(['.', ' '])))
+}
+
 /// The path in the form that always means exactly this file.
 pub fn real(path: &Path) -> PathBuf {
     let mut parts = path.components();
@@ -105,6 +112,16 @@ pub fn real(path: &Path) -> PathBuf {
     let mut out = PathBuf::from(out);
     out.extend(parts);
     out
+}
+
+/// Undoes `real`.
+pub(crate) fn plain(path: &Path) -> PathBuf {
+    let text = path.to_string_lossy();
+    match (text.strip_prefix("\\\\?\\UNC\\"), text.strip_prefix("\\\\?\\")) {
+        (Some(rest), _) => format!("\\\\{rest}").into(),
+        (_, Some(rest)) if rest.as_bytes().get(1) == Some(&b':') => rest.into(),
+        _ => path.into(),
+    }
 }
 
 pub fn exists(path: &Path) -> bool {
@@ -536,9 +553,8 @@ fn operation(owner: isize, flags: FILEOPERATION_FLAGS) -> windows::core::Result<
 }
 
 fn shell_item(path: &Path) -> windows::core::Result<IShellItem> {
-    if is_odd(path) {
-        // Its own functions would take another file, the one without the dot or the space.
-        return Err(windows::core::Error::new(E_INVALIDARG, "Windows can't do this with such a name. Rename it first"));
+    if misread(path) {
+        return Err(windows::core::Error::new(E_INVALIDARG, ODD_NAME));
     }
     unsafe { SHCreateItemFromParsingName(&HSTRING::from(path), None) }
 }
@@ -779,7 +795,7 @@ mod tests {
         let _ = fs::remove_dir_all(real(&root));
         fs::create_dir_all(root.join("to")).unwrap();
         let read = |path: PathBuf| fs::read_to_string(real(&path)).ok();
-        for odd in ["report.", "report ", "aux"] {
+        for odd in ["report.", "report ", "aux.h"] {
             fs::write(root.join("report"), "plain").unwrap();
             fs::write(real(&root.join(odd)), odd).unwrap();
             let to = root.join("to");
@@ -790,10 +806,18 @@ mod tests {
             assert_eq!((read(root.join("new")).as_deref(), read(root.join("report")).as_deref()), (Some(odd), Some("plain")));
             rename(&root.join("new"), &root.join(odd)).unwrap();
             let deleted = delete(&[root.join(odd)], FOF_NOCONFIRMATION, 0);
-            assert!(deleted.failed[0].1.contains("Rename it first") && root.join("report").exists(), "{deleted:?}");
+            if odd == "aux.h" {
+                assert!(!exists(&root.join(odd)), "{deleted:?}");
+            } else {
+                assert!(deleted.failed[0].1 == ODD_NAME && exists(&root.join(odd)), "{deleted:?}");
+            }
+            assert!(root.join("report").exists());
         }
         assert_eq!(real(Path::new("C:/a/b./c")), Path::new("\\\\?\\C:\\a\\b.\\c"));
         assert_eq!(real(Path::new("\\\\pc\\share\\b.")), Path::new("\\\\?\\UNC\\pc\\share\\b."));
+        for path in ["C:\\a\\b.", "\\\\pc\\share\\b.", "C:\\a"] {
+            assert_eq!(plain(&real(Path::new(path))), Path::new(path));
+        }
         assert_eq!(real(Path::new("C:\\a\\..\\b.")), Path::new("C:\\a\\..\\b."));
         fs::remove_dir_all(real(&root)).unwrap();
     }
