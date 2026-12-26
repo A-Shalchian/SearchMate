@@ -2,7 +2,9 @@
 
 A fast, lightweight file search app for Windows. Find files instantly with a global hotkey.
 
-![SearchMate Screenshot](assets/screenshot.png)
+![The search bar with a preview, version 1.5](assets/changelog/search-preview.png)
+
+![The file explorer, version 1.5](assets/changelog/home.png)
 
 ## Features
 
