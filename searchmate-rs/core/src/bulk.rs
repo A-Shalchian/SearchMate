@@ -76,7 +76,7 @@ pub fn rename_all(pairs: &[(PathBuf, PathBuf)]) -> Report {
                 Err(e) => {
                     report.failed.push((from.clone(), e.to_string()));
                     for (from, aside) in parked {
-                        let _ = rename(&aside, from);
+                        put_back(&aside, from, &mut report);
                     }
                     return report;
                 }
@@ -97,10 +97,22 @@ pub fn rename_all(pairs: &[(PathBuf, PathBuf)]) -> Report {
     for (now, from) in left_behind {
         if now != from {
             give_back(&from, &mut report);
-            let _ = rename(&now, &from);
+            put_back(&now, &from, &mut report);
         }
     }
     report
+}
+
+/// Says which name the item has now if its old one can't be given back.
+fn put_back(now: &Path, old: &Path, report: &mut Report) {
+    if rename(now, old).is_ok() {
+        return;
+    }
+    let why = format!("It is called {} now", now.file_name().unwrap_or_default().to_string_lossy());
+    match report.failed.iter_mut().find(|(path, _)| path == old) {
+        Some((_, text)) => *text = format!("{text}. {why}"),
+        None => report.failed.push((old.to_owned(), why)),
+    }
 }
 
 /// Frees an old name that another item took over, by giving that item its own old name back too.
