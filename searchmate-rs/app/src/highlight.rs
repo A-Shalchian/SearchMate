@@ -41,8 +41,13 @@ fn style(ext: &str) -> Option<Style> {
 pub type Spans = Vec<(String, Color)>;
 
 /// One list of colored pieces for each line, or `None` for files that are not code.
+/// Every piece is drawn on its own, so a file with a very long line gets no colors.
 pub fn lines(text: &str, ext: &str) -> Option<Vec<Spans>> {
+    const LONGEST: usize = 5000;
     let style = style(ext)?;
+    if text.lines().any(|line| line.len() > LONGEST) {
+        return None;
+    }
     let mut in_block = false;
     Some(text.lines().map(|line| one(line, style, &mut in_block)).collect())
 }
@@ -147,5 +152,6 @@ mod tests {
         assert_eq!(all[1][0].1.as_argb_encoded(), NOTE);
         assert_eq!(all[2][1].1.as_argb_encoded(), PLAIN);
         assert!(lines("x", "txt").is_none());
+        assert!(lines(&"1,".repeat(3000), "json").is_none() && lines(&"1,\n".repeat(3000), "json").is_some());
     }
 }
