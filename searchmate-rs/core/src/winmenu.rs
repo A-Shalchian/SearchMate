@@ -120,6 +120,7 @@ unsafe fn invoke(menu: &IContextMenu, id: usize, paths: &[PathBuf], window: HWND
         ptInvoke: POINT { x, y },
         ..Default::default()
     };
+    let _working = crate::working::Working::start();
     unsafe { menu.InvokeCommand(&info as *const _ as *const CMINVOKECOMMANDINFO) }
 }
 
