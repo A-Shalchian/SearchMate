@@ -10,14 +10,20 @@ const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 pub fn open(path: &str) {
     if path.starts_with(crate::apps::FOLDER) {
-        return open_app(path);
+        return start(path, None);
     }
-    let _ = open::that_detached(path);
+    let file = Path::new(path);
+    if file.is_dir() {
+        let _ = open::that_detached(path);
+    } else {
+        start(path, file.parent());
+    }
 }
 
-fn open_app(path: &str) {
-    let path = HSTRING::from(path);
-    unsafe { ShellExecuteW(None, None, &path, None, None, SW_SHOWNORMAL) };
+/// Scripts and older programs look for their other files in the folder they start in.
+fn start(path: &str, folder: Option<&Path>) {
+    let folder = HSTRING::from(folder.unwrap_or(Path::new("")));
+    unsafe { ShellExecuteW(None, None, &HSTRING::from(path), None, &folder, SW_SHOWNORMAL) };
 }
 
 /// Our own explorer when it is installed, otherwise the one from Windows.
@@ -104,6 +110,23 @@ mod tests {
         let file = "C:\\a b\\50%PATH% & calc ^x!.txt";
         assert!(Command::new(code).arg(file).status().unwrap().success());
         assert_eq!(std::fs::read_to_string(root.join("got.txt")).unwrap().trim(), format!("\"{file}\""));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_script_starts_in_its_own_folder() {
+        crate::shell::init_thread();
+        let root = std::env::temp_dir().join(format!("sm open {}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let script = "CreateObject(\"Scripting.FileSystemObject\").CreateTextFile(\"here.txt\").Close";
+        std::fs::write(root.join("a.vbs"), script).unwrap();
+        open(&root.join("a.vbs").to_string_lossy());
+        let started = std::time::Instant::now();
+        while !root.join("here.txt").exists() {
+            assert!(started.elapsed().as_secs() < 10, "the script did not write next to itself");
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(300));
         std::fs::remove_dir_all(root).unwrap();
     }
 }
