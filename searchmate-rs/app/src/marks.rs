@@ -11,8 +11,14 @@ fn file() -> Option<PathBuf> {
     if cfg!(test) { None } else { Some(config::dir()?.join("tags.txt")) }
 }
 
+/// Nothing when the file can't be read.
+fn saved_tags() -> Option<Tags> {
+    let text = file().map_or(Ok(None), |f| config::read_text(&f)).ok()?;
+    Some(Tags::parse(&text.unwrap_or_default()))
+}
+
 pub fn load_tags() -> Tags {
-    file().and_then(|f| std::fs::read_to_string(f).ok()).map(|t| Tags::parse(&t)).unwrap_or_default()
+    saved_tags().unwrap_or_default()
 }
 
 pub fn color_number(name: &str) -> Option<u8> {
@@ -22,8 +28,9 @@ pub fn color_number(name: &str) -> Option<u8> {
 impl App {
     /// Reads the file again first, because another window may have added tags.
     fn change_tags(&self, change: impl FnOnce(&mut Tags) -> bool) {
-        if file().is_some_and(|f| f.exists()) {
-            *self.tags.borrow_mut() = load_tags();
+        if file().is_some() {
+            let Some(saved) = saved_tags() else { return self.note("Can't read the color tags now, so nothing was changed. Try again.") };
+            *self.tags.borrow_mut() = saved;
         }
         if !change(&mut self.tags.borrow_mut()) {
             return;
@@ -42,7 +49,7 @@ impl App {
     }
 
     pub fn reload_tags(&self) {
-        let new = load_tags();
+        let Some(new) = saved_tags() else { return };
         if file().is_some() && *self.tags.borrow() != new {
             *self.tags.borrow_mut() = new;
             self.panes.iter().for_each(|p| p.rows.redraw());

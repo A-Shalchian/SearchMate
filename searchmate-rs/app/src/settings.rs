@@ -38,18 +38,23 @@ fn file() -> Option<PathBuf> {
 
 impl Settings {
     pub fn load() -> Settings {
-        Settings::saved().unwrap_or_default()
+        Settings::saved().ok().flatten().unwrap_or_default()
     }
 
-    fn saved() -> Option<Settings> {
-        std::fs::read_to_string(file()?).ok().map(|text| Settings::parse(&text))
+    fn saved() -> std::io::Result<Option<Settings>> {
+        let text = file().map_or(Ok(None), |f| searchmate_core::config::read_text(&f))?;
+        Ok(text.map(|text| Settings::parse(&text)))
     }
 
     /// Takes over what other windows saved. Only the tabs belong to one window, the one with `keep_tabs`.
-    pub fn catch_up(&mut self, keep_tabs: bool) {
-        if let Some(saved) = Settings::saved() {
+    /// False when the file can't be read, and then saving would lose what is in it.
+    pub fn catch_up(&mut self, keep_tabs: bool) -> bool {
+        let saved = Settings::saved();
+        let known = saved.is_ok();
+        if let Ok(Some(saved)) = saved {
             self.take(saved, keep_tabs);
         }
+        known
     }
 
     fn take(&mut self, saved: Settings, keep_tabs: bool) {
