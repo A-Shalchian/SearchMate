@@ -226,6 +226,8 @@ pub fn paste(sources: &[PathBuf], dest: &Path, mode: Mode, owner: isize, progres
     report
 }
 
+const NO_LINKS: &str = "Links to folders are not copied";
+
 /// What arrived of one file or folder.
 #[derive(Default)]
 struct Sent {
@@ -289,10 +291,14 @@ fn download(sftp: &mut Sftp, source: &Path, dest: &Path, progress: &Progress, se
                 continue;
             }
         };
-        // Links to folders can point back up, which would never end.
-        for e in entries.into_iter().filter(|e| !(e.is_link && e.is_dir)) {
+        for e in entries {
             // Joining would take a name such as `c:x` for a drive.
             let source = PathBuf::from(format!("{}/{}", part.source.display(), e.name));
+            // These can point back up, which would never end.
+            if e.is_link && e.is_dir {
+                sent.failed.push((source, NO_LINKS.into()));
+                continue;
+            }
             let to = match fits_windows(&e.name) {
                 Ok(name) => part.to.join(name),
                 Err(why) => {
@@ -308,10 +314,19 @@ fn download(sftp: &mut Sftp, source: &Path, dest: &Path, progress: &Progress, se
         }
         parts.push(part);
     }
+    let mut missing: Vec<PathBuf> = Vec::new();
     for part in parts {
+        if missing.iter().any(|folder| part.to.starts_with(folder)) {
+            continue;
+        }
         if part.is_dir {
-            std::fs::create_dir(&part.to)?;
-            sent.folders.push((part.source, part.to));
+            match std::fs::create_dir(&part.to) {
+                Ok(()) => sent.folders.push((part.source, part.to)),
+                Err(e) => {
+                    sent.failed(sftp, &part.source, e)?;
+                    missing.push(part.to);
+                }
+            }
             continue;
         }
         match download_one(sftp, &part, progress) {
@@ -364,14 +379,23 @@ fn upload(sftp: &mut Sftp, source: &Path, dest: &Path, progress: &Progress, sent
             Err(e) => sent.failed.push((from, e.to_string())),
         }
     }
+    let mut missing: Vec<PathBuf> = Vec::new();
     for (from, to, is_dir) in parts {
+        if missing.iter().any(|folder| from.starts_with(folder)) {
+            continue;
+        }
         if progress.cancel.load(Relaxed) {
             return Err(ErrorKind::Interrupted.into());
         }
         let place = dest.join(to[folder.trim_end_matches('/').len()..].trim_start_matches('/'));
         if is_dir {
-            sftp.new_folder(&to)?;
-            sent.folders.push((from, place));
+            match sftp.new_folder(&to) {
+                Ok(()) => sent.folders.push((from, place)),
+                Err(e) => {
+                    sent.failed(sftp, &from, e)?;
+                    missing.push(from);
+                }
+            }
             continue;
         }
         let done = std::fs::File::open(fileops::real(&from)).and_then(|mut file| sftp.upload(&mut file, &to, step(progress)));
@@ -395,7 +419,7 @@ fn look_at(path: &Path) -> io::Result<Look> {
     if meta.is_symlink() {
         meta = path.metadata()?;
         if meta.is_dir() {
-            return Err(io::Error::other("Links to folders are not copied"));
+            return Err(io::Error::other(NO_LINKS));
         }
     }
     if !meta.is_dir() {
@@ -506,7 +530,7 @@ mod tests {
         }
         let root = std::env::temp_dir().join(format!("sm-remote-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
-        for folder in ["in\\deep", "down", "up"] {
+        for folder in ["in\\deep", "in\\cases", "down", "up"] {
             std::fs::create_dir_all(root.join(folder)).unwrap();
         }
         for file in ["in\\a.txt", "in\\locked.txt", "in\\deep\\z.txt"] {
@@ -517,6 +541,18 @@ mod tests {
         connect("test").unwrap().upload(&mut &b"x"[..], &(split(&there).1 + "/in/a:b.txt"), |_| true).unwrap();
         let link = std::process::Command::new("cmd").args(["/c", "mklink", "/J"]).arg(root.join("in\\link")).arg(root.join("down")).output().unwrap();
         assert!(link.status.success());
+        // Lets one folder hold two names that differ only in case, as servers do.
+        let both = std::process::Command::new("fsutil").args(["file", "setCaseSensitiveInfo"]).arg(root.join("in\\cases")).arg("enable").output();
+        let both = both.is_ok_and(|done| done.status.success());
+        if both {
+            for file in ["in\\cases\\Docs\\1.txt", "in\\cases\\docs\\2.txt", "in\\cases\\e.txt"] {
+                let _ = std::fs::create_dir(root.join(file).parent().unwrap());
+                std::fs::write(root.join(file), file).unwrap();
+            }
+        } else {
+            std::fs::remove_dir(root.join("in\\cases")).unwrap();
+            eprintln!("skipped, this drive can't tell Docs from docs");
+        }
         let locked = std::fs::OpenOptions::new().read(true).share_mode(0).open(root.join("in\\locked.txt")).unwrap();
         let failed = |report: &Report| {
             let mut names: Vec<_> = report.failed.iter().map(|f| f.0.file_name().unwrap().to_string_lossy().into_owned()).collect();
@@ -525,8 +561,11 @@ mod tests {
         };
 
         let report = paste(&[there.join("in")], &root.join("down"), Mode::Copy, 0, &Progress::default());
-        assert_eq!(failed(&report), ["a:b.txt", "locked.txt"], "{report:?}");
-        assert_eq!((report.finished.len(), &report.parts.tops[..], report.parts.files.len()), (0, &[root.join("down\\in")][..], 2));
+        let names = failed(&report);
+        assert_eq!(names.iter().filter(|n| n.to_lowercase() != "docs").collect::<Vec<_>>(), ["a:b.txt", "link", "locked.txt"], "{report:?}");
+        assert_eq!((names.len(), report.parts.files.len()), if both { (4, 4) } else { (3, 2) }, "{report:?}");
+        assert_eq!((report.finished.len(), &report.parts.tops[..]), (0, &[root.join("down\\in")][..]));
+        assert!(!both || root.join("down\\in\\cases\\e.txt").exists());
         assert!(root.join("down\\in\\a.txt").exists() && root.join("down\\in\\deep\\z.txt").exists());
         assert!(!root.join("down\\in\\locked.txt").exists());
 
