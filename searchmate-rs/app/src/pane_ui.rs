@@ -55,6 +55,10 @@ impl PaneUi {
         pick!(self, set_left_message, set_right_message, value)
     }
 
+    pub fn set_bin(&self, value: bool) {
+        pick!(self, set_left_bin, set_right_bin, value)
+    }
+
     pub fn set_searching(&self, value: bool) {
         pick!(self, set_left_searching, set_right_searching, value)
     }

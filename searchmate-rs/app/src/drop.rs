@@ -3,7 +3,7 @@ use crate::pane::drive_letter;
 use crate::{App, on_ui_thread, with_app};
 use searchmate_core::dragdrop::{self, DropHandler, Hover};
 use searchmate_core::fileops::Mode;
-use searchmate_core::places::BIN;
+use searchmate_core::places::is_bin;
 use slint::platform::{PointerEventButton, WindowEvent};
 use slint::{ComponentHandle, LogicalPosition, Model, Timer};
 use std::path::{Path, PathBuf};
@@ -37,7 +37,7 @@ impl DropHandler for Handler {
         with_app(|app| {
             if let Some((_, dest, mode)) = app.drop_target(hover) {
                 let sources = hover.files.to_vec();
-                let job = if dest == Path::new(BIN) { Job::Recycle(sources) } else { Job::Paste { sources, dest, mode } };
+                let job = if is_bin(&dest) { Job::Recycle(sources) } else { Job::Paste { sources, dest, mode } };
                 // Archive programs unpack to the temp folder and clean it up as soon as the drop returns.
                 let temporary = !app.dragging.get() && hover.files.iter().any(|f| f.starts_with(std::env::temp_dir()));
                 if temporary { app.run_now(job) } else { app.start(job) }
@@ -49,6 +49,9 @@ impl DropHandler for Handler {
 impl App {
     pub fn drag_out(&self, side: usize) {
         let paths = self.panes[side].selected_paths();
+        if self.panes[side].in_bin() {
+            return self.note(crate::pane::IN_BIN);
+        }
         if paths.is_empty() || self.dragging.replace(true) {
             return;
         }
@@ -94,7 +97,7 @@ impl App {
         let scale = self.ui.window().scale_factor();
         let (x, y) = (hover.x as f32 / scale, hover.y as f32 / scale);
         let (spot, dest) = self.spot_at(x, y)?;
-        if dest == Path::new(BIN) {
+        if is_bin(&dest) {
             return Some((spot, dest, Mode::Move));
         }
         let mode = drop_mode(hover.files, &dest, hover.ctrl, hover.shift)?;
@@ -112,10 +115,9 @@ impl App {
             }
             return (!pane.searching()).then(|| (Spot::Folder(pane.side), pane.path()));
         }
-        let place = self.place_at(x, y).filter(|&i| self.ui.get_places().row_data(i).is_some_and(|p| !p.path.is_empty()))?;
+        let place = self.place_at(x, y).filter(|&i| self.ui.get_places().row_data(i).is_some_and(|p| !p.file && !p.path.is_empty()))?;
         let path = self.places.borrow().get(place)?.clone();
-        let takes_files = path == Path::new(BIN) || !self.ui.get_places().row_data(place)?.file;
-        takes_files.then_some((Spot::Place(place as i32), path))
+        Some((Spot::Place(place as i32), path))
     }
 
     pub fn place_at(&self, x: f32, y: f32) -> Option<usize> {

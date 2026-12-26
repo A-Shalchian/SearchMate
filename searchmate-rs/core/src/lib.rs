@@ -25,6 +25,7 @@ pub mod phone;
 pub mod places;
 pub mod play;
 pub mod query;
+pub mod recycle_bin;
 pub mod search;
 pub mod sftp;
 pub mod share;

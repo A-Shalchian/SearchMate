@@ -1,8 +1,9 @@
+use searchmate_core::recycle_bin;
 use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::io;
 use std::os::windows::fs::MetadataExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 const HIDDEN: u32 = 0x2;
 const DIRECTORY: u32 = 0x10;
@@ -18,6 +19,22 @@ pub struct Item {
     pub folder: Option<String>,
     /// Shown in place of the folder, for example the line where a text was found.
     pub note: Option<String>,
+    /// Where it is inside the Recycle Bin. The folder is then the one it was deleted from.
+    pub bin: Option<PathBuf>,
+}
+
+pub fn read_bin() -> io::Result<Vec<Item>> {
+    let item = |d: recycle_bin::Deleted| Item {
+        name: d.home.file_name().unwrap_or_default().to_string_lossy().into_owned(),
+        is_dir: d.is_dir,
+        size: d.size,
+        modified: d.modified,
+        added: d.deleted,
+        folder: d.home.parent().map(|p| p.to_string_lossy().into_owned()),
+        note: None,
+        bin: Some(d.now),
+    };
+    Ok(recycle_bin::list()?.into_iter().map(item).collect())
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -49,6 +66,7 @@ pub fn read(dir: &Path, show_hidden: bool) -> io::Result<Vec<Item>> {
             added: meta.creation_time(),
             folder: None,
             note: None,
+            bin: None,
         });
     }
     Ok(items)
@@ -115,7 +133,7 @@ mod tests {
     use super::*;
 
     fn item(name: &str, is_dir: bool, size: u64) -> Item {
-        Item { name: name.into(), is_dir, size, modified: 0, added: 0, folder: None, note: None }
+        Item { name: name.into(), is_dir, size, modified: 0, added: 0, folder: None, note: None, bin: None }
     }
 
     fn names(items: &[Item]) -> Vec<&str> {

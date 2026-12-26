@@ -1,3 +1,4 @@
+use searchmate_core::places::{BIN_NAME, is_bin};
 use std::path::{Path, PathBuf};
 
 #[derive(Clone)]
@@ -45,6 +46,9 @@ impl Tab {
 }
 
 pub fn title(path: &Path) -> String {
+    if is_bin(path) {
+        return BIN_NAME.to_owned();
+    }
     path.file_name().map(|n| n.to_string_lossy().trim_start_matches("phone:").to_owned()).unwrap_or_else(|| path.to_string_lossy().into_owned())
 }
 

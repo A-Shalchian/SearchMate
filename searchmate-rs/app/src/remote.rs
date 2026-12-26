@@ -2,6 +2,7 @@ use crate::listing::Item;
 use crate::{App, on_ui_thread};
 use searchmate_core::fileops::{self, Mode, Progress, Report};
 use searchmate_core::sftp::{Entry, Sftp, is_remote as is_server};
+use searchmate_core::places::{BIN_NAME, is_bin};
 use searchmate_core::{phone, shell};
 use std::collections::{HashMap, HashSet};
 use std::io::{self, ErrorKind, Write};
@@ -31,7 +32,9 @@ fn split(path: &Path) -> (String, String) {
 }
 
 pub fn display(path: &Path) -> String {
-    if is_server(path) {
+    if is_bin(path) {
+        BIN_NAME.to_owned()
+    } else if is_server(path) {
         let (server, rest) = split(path);
         format!("sftp://{server}{rest}")
     } else if phone::is_phone(path) {
@@ -43,7 +46,7 @@ pub fn display(path: &Path) -> String {
 
 pub fn parent(path: &Path) -> Option<&Path> {
     let top = if is_server(path) { 2 } else { 1 };
-    if is_away(path) && path.components().count() <= top { None } else { path.parent() }
+    if is_bin(path) || is_away(path) && path.components().count() <= top { None } else { path.parent() }
 }
 
 fn connect(server: &str) -> io::Result<Sftp> {
@@ -95,6 +98,7 @@ pub fn list(path: &Path, show_hidden: bool) -> io::Result<Vec<Item>> {
         added: 0,
         folder: None,
         note: None,
+        bin: None,
     };
     Ok(entries.into_iter().filter(|e| safe(e) && (show_hidden || !e.name.starts_with('.'))).map(item).collect())
 }

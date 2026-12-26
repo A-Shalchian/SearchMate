@@ -1,8 +1,13 @@
 use std::path::{Path, PathBuf};
 use windows_registry::CURRENT_USER;
 
-/// Stands for the Recycle Bin in the sidebar.
+/// Stands for the Recycle Bin, which has no folder of its own.
 pub const BIN: &str = "shell:RecycleBinFolder";
+pub const BIN_NAME: &str = "Recycle Bin";
+
+pub fn is_bin(path: &Path) -> bool {
+    path == Path::new(BIN)
+}
 
 /// Desktop, Documents, Downloads, Pictures, Music and Videos, with their names.
 pub fn folders() -> Vec<(&'static str, PathBuf)> {

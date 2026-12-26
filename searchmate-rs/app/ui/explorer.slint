@@ -2,7 +2,7 @@ import { ListView, Palette } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { Glyph, ToolButton, Field, Overlay, TextButton, Span, CodeView, LongText, Spoken, Tip, TipLayer } from "parts.slint";
 
-export struct Row { name: string, icon: image, modified: string, size: string, selected: bool, cut: bool, mark: int, tag: int }
+export struct Row { name: string, icon: image, modified: string, size: string, place: string, selected: bool, cut: bool, mark: int, tag: int }
 export struct TabItem { title: string }
 export struct Place { group: string, first: bool, folded: bool, glyph: string, label: string, path: string, icon: image, detail: string, used: float, pinned: bool, recent: bool, file: bool, moved: bool }
 export struct Change { from: string, to: string }
@@ -81,6 +81,7 @@ component FilePane inherits Rectangle {
     in-out property <length> scroll-y <=> list.content-y;
     in property <string> message;
     in property <bool> searching;
+    in property <bool> bin;
     in property <bool> active;
     in property <bool> split;
     in property <int> sort-column;
@@ -151,7 +152,10 @@ component FilePane inherits Rectangle {
     property <length> size-w: 80px;
     in property <length> room;
     property <length> folder-w: min(300px, root.room * 0.45);
-    property <bool> show-size: !root.searching && root.room > 300px;
+    // Results from other folders have one column for the folder. The Recycle Bin always has all of its own.
+    property <bool> found: root.searching && !root.bin;
+    property <bool> show-place: root.bin && root.room > 560px;
+    property <bool> show-size: !root.found && root.room > 300px;
     property <bool> show-date: root.room > 420px;
 
     min-width: 0px;
@@ -161,13 +165,23 @@ component FilePane inherits Rectangle {
 
     VerticalLayout {
         if root.split: Rectangle { height: 2px; background: root.active ? Theme.accent : transparent; }
+        if root.bin: HorizontalLayout {
+            height: 30 * Theme.px + 16px;
+            padding: 8px;
+            padding-left: 14px;
+            spacing: 8px;
+            Text { horizontal-stretch: 1; text: "Deleted files stay here until you empty the bin"; color: Theme.ink(0.62); overflow: elide; vertical-alignment: center; }
+            TextButton { text: "Restore"; enabled: root.selection-count > 0; clicked => { root.command("restore"); } }
+            TextButton { text: "Empty\u{2026}"; enabled: root.rows.length > 0; clicked => { root.command("empty-bin"); } }
+        }
         if root.view == 0: HorizontalLayout {
             height: 30px;
             padding-left: 42px;
             padding-right: 8px;
             spacing: 10px;
-            Header { horizontal-stretch: 1; label: "Name"; column: 0; sorted: root.searching ? -1 : root.sort-column; ascending: root.sort-ascending; clicked => { root.sort(0); } }
-            if root.show-date: Header { width: root.searching ? root.folder-w : root.date-w; label: root.searching ? "Folder" : root.sort-column == 3 ? "Date added" : "Date modified"; column: root.sort-column == 3 ? 3 : 1; sorted: root.searching ? -1 : root.sort-column; ascending: root.sort-ascending; clicked => { root.sort(root.sort-column == 3 ? 3 : 1); } }
+            Header { horizontal-stretch: 1; label: "Name"; column: 0; sorted: root.found ? -1 : root.sort-column; ascending: root.sort-ascending; clicked => { root.sort(0); } }
+            if root.show-place: Text { width: root.folder-w; text: "Was in"; color: Theme.ink(0.62); font-size: 12 * Theme.px; vertical-alignment: center; }
+            if root.show-date: Header { width: root.found ? root.folder-w : root.date-w; label: root.found ? "Folder" : root.bin || root.sort-column == 3 ? (root.bin ? "Date deleted" : "Date added") : "Date modified"; column: root.bin || root.sort-column == 3 ? 3 : 1; sorted: root.found ? -1 : root.sort-column; ascending: root.sort-ascending; clicked => { root.sort(root.bin || root.sort-column == 3 ? 3 : 1); } }
             if root.show-size: Header { width: root.size-w; label: "Size"; column: 2; sorted: root.sort-column; ascending: root.sort-ascending; clicked => { root.sort(2); } }
         }
         if root.view == 0: Rectangle { height: 1px; background: Theme.ink(0.08); }
@@ -228,6 +242,18 @@ component FilePane inherits Rectangle {
                                 MenuItem { title: "Show more options"; activated => { root.command("windows-menu"); } }
                             }
                         }
+                        bin-menu := ContextMenuArea {
+                            enabled: false;
+                            Menu {
+                                MenuItem { title: "Restore"; enabled: root.selection-count > 0; activated => { root.command("restore"); } }
+                                MenuItem { title: "Copy name"; enabled: root.selection-count > 0; activated => { root.command("copy-name"); } }
+                                MenuSeparator { }
+                                MenuItem { title: "Select all\u{9}Ctrl+A"; activated => { root.command("select-all"); } }
+                                MenuItem { title: "Refresh\u{9}F5"; activated => { root.command("refresh"); } }
+                                MenuSeparator { }
+                                MenuItem { title: "Empty Recycle Bin\u{2026}"; enabled: root.rows.length > 0; activated => { root.command("empty-bin"); } }
+                            }
+                        }
                         empty-menu := ContextMenuArea {
                             enabled: false;
                             Menu {
@@ -259,7 +285,7 @@ component FilePane inherits Rectangle {
                                 if (e.kind == PointerEventKind.down) {
                                     list-focus.focus();
                                     root.press-empty(e.modifiers.control);
-                                    if (e.button == PointerEventButton.right) { empty-menu.show({ x: self.mouse-x, y: self.mouse-y }); }
+                                    if (e.button == PointerEventButton.right) { if (root.bin) { bin-menu.show({ x: self.mouse-x, y: self.mouse-y }); } else { empty-menu.show({ x: self.mouse-x, y: self.mouse-y }); } }
                                     if (e.button == PointerEventButton.left) {
                                         self.from-x = self.mouse-x;
                                         self.from-y = self.mouse-y - list.content-y;
@@ -316,10 +342,17 @@ component FilePane inherits Rectangle {
                                                         self.from-y = self.mouse-y;
                                                         root.press-row(i, e.modifiers.control, e.modifiers.shift, e.button == PointerEventButton.right);
                                                         if (e.button == PointerEventButton.right) {
-                                                            menu.show({
-                                                                x: self.absolute-position.x - menu.absolute-position.x + self.mouse-x,
-                                                                y: self.absolute-position.y - menu.absolute-position.y + self.mouse-y,
-                                                            });
+                                                            if (root.bin) {
+                                                                bin-menu.show({
+                                                                    x: self.absolute-position.x - menu.absolute-position.x + self.mouse-x,
+                                                                    y: self.absolute-position.y - menu.absolute-position.y + self.mouse-y,
+                                                                });
+                                                            } else {
+                                                                menu.show({
+                                                                    x: self.absolute-position.x - menu.absolute-position.x + self.mouse-x,
+                                                                    y: self.absolute-position.y - menu.absolute-position.y + self.mouse-y,
+                                                                });
+                                                            }
                                                         }
                                                     }
                                                     if (e.kind == PointerEventKind.up && e.button == PointerEventButton.left && self.can-drag) {
@@ -364,7 +397,8 @@ component FilePane inherits Rectangle {
                                                     if root.view == 2: Text { accessible-role: none; text: item.size == "" ? item.modified : item.size; color: Theme.ink(0.5); font-size: 11.5 * Theme.px; overflow: elide; }
                                                 }
                                                 if item.mark + item.tag > 0: Dots { mark: item.mark; tag: item.tag; }
-                                                if root.view == 0 && root.show-date: Text { accessible-role: none; width: root.searching ? root.folder-w : root.date-w; text: item.modified; color: Theme.ink(0.56); font-size: 12 * Theme.px; overflow: elide; vertical-alignment: center; }
+                                                if root.view == 0 && root.show-place: Text { accessible-role: none; width: root.folder-w; text: item.place; color: Theme.ink(0.56); font-size: 12 * Theme.px; overflow: elide; vertical-alignment: center; }
+                                                if root.view == 0 && root.show-date: Text { accessible-role: none; width: root.found ? root.folder-w : root.date-w; text: item.modified; color: Theme.ink(0.56); font-size: 12 * Theme.px; overflow: elide; vertical-alignment: center; }
                                                 if root.view == 0 && root.show-size: Text { accessible-role: none; width: root.size-w; text: item.size; color: Theme.ink(0.56); font-size: 12 * Theme.px; vertical-alignment: center; }
                                             }
                                             if root.view >= 3: VerticalLayout {
@@ -422,6 +456,7 @@ export component Explorer inherits Window {
     in-out property <int> left-selected <=> left.selected;
     in-out property <length> left-scroll-y <=> left.scroll-y;
     in property <string> left-message <=> left.message;
+    in property <bool> left-bin <=> left.bin;
     in property <bool> left-searching <=> left.searching;
     in property <int> left-sort-column <=> left.sort-column;
     in property <bool> left-sort-ascending <=> left.sort-ascending;
@@ -441,6 +476,7 @@ export component Explorer inherits Window {
     in-out property <int> right-selected <=> right.selected;
     in-out property <length> right-scroll-y <=> right.scroll-y;
     in property <string> right-message <=> right.message;
+    in property <bool> right-bin <=> right.bin;
     in property <bool> right-searching <=> right.searching;
     in property <int> right-sort-column <=> right.sort-column;
     in property <bool> right-sort-ascending <=> right.sort-ascending;

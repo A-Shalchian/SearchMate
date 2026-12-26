@@ -1,4 +1,5 @@
 use crate::listing::SortBy;
+use searchmate_core::places::is_bin;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
@@ -27,7 +28,8 @@ pub struct Settings {
 
 fn usual_sort(folder: &Path) -> (SortBy, bool) {
     static DOWNLOADS: OnceLock<Option<PathBuf>> = OnceLock::new();
-    if DOWNLOADS.get_or_init(dirs::download_dir).as_deref() == Some(folder) { (SortBy::Added, false) } else { (SortBy::Name, true) }
+    let newest_first = is_bin(folder) || DOWNLOADS.get_or_init(dirs::download_dir).as_deref() == Some(folder);
+    if newest_first { (SortBy::Added, false) } else { (SortBy::Name, true) }
 }
 
 fn file() -> Option<PathBuf> {

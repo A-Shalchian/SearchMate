@@ -342,6 +342,8 @@ fn icon(title: &str) -> &'static str {
         ("Sort by", "\u{e8cb}"),
         ("Select all", "\u{e8b3}"),
         ("Refresh", "\u{e72c}"),
+        ("Restore", "\u{e7a7}"),
+        ("Empty Recycle Bin", "\u{e74d}"),
     ];
     ICONS.iter().find(|(start, _)| title.starts_with(start)).map_or("", |(_, icon)| icon)
 }

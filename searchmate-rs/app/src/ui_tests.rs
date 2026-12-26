@@ -118,6 +118,19 @@ fn browse_tabs_search_and_sleep() {
     std::fs::write(root.join("notes.txt"), "hello").unwrap();
     std::fs::write(root.join("alpha").join("deep").join("report.exe"), "x").unwrap();
 
+    let bin = root.with_extension("bin").join("$Recycle.Bin").join("S-1");
+    std::fs::create_dir_all(&bin).unwrap();
+    // Nothing else runs yet that could read it.
+    unsafe { std::env::set_var("SEARCHMATE_BIN", &bin) };
+    for (id, name, time) in [("A1.txt", "old.txt", 1u64), ("B2.txt", "newer.txt", 2)] {
+        std::fs::write(bin.join(format!("$R{id}")), name).unwrap();
+        let home = root.with_extension("back").join(name).to_string_lossy().into_owned();
+        let mut note: Vec<u8> = [2, name.len() as u64, time].iter().flat_map(|n| n.to_le_bytes()).collect();
+        note.extend((home.len() as u32 + 1).to_le_bytes());
+        note.extend(home.encode_utf16().chain([0]).flat_map(u16::to_le_bytes));
+        std::fs::write(bin.join(format!("$I{id}")), note).unwrap();
+    }
+
     let app = build(Settings::default(), Some(root.clone())).unwrap();
     app.pane().open_location(Reveal::Top);
     app.ui.show().unwrap();
@@ -608,6 +621,32 @@ fn browse_tabs_search_and_sleep() {
             a.pane().go(r.clone());
             until("back from the server", || a.pane().path() == r && names(&a).len() == 4).await;
         }
+
+        let spot = a.places.borrow().iter().position(|p| *p == std::path::Path::new(BIN)).unwrap_or_else(|| {
+            a.command("pin-bin");
+            usize::MAX
+        });
+        if spot == usize::MAX { a.pane().go_to("Recycle Bin") } else { a.open_place(spot, false) }
+        until("bin opens here, newest first", || names(&a) == ["newer.txt", "old.txt"]).await;
+        assert!(a.ui.get_left_bin() && a.ui.get_address() == "Recycle Bin" && !a.ui.get_can_up());
+        a.pane().select(0);
+        for blocked in ["open", "cut", "copy", "paste", "rename", "recycle", "zip", "new-folder", "tag-1", "windows-menu"] {
+            a.command(blocked);
+            assert!(!a.busy() && a.ui.get_status().contains("in the Recycle Bin"), "{blocked}");
+        }
+        a.pane().query_changed("old");
+        until("search in the bin", || names(&a) == ["old.txt"]).await;
+        a.pane().query_changed("");
+        until("search closed", || names(&a).len() == 2).await;
+        a.pane().select(1);
+        a.command("restore");
+        until("restored", || !a.busy() && names(&a) == ["newer.txt"]).await;
+        let back = r.with_extension("back");
+        assert_eq!(std::fs::read_to_string(back.join("old.txt")).unwrap(), "old.txt");
+        std::fs::remove_dir_all(back).unwrap();
+        a.pane().go(r.clone());
+        until("out of the bin", || !a.ui.get_left_bin() && names(&a).len() == 4).await;
+        std::fs::remove_dir_all(r.with_extension("bin")).unwrap();
 
         press(&a, &[Key::Control], "k");
         assert!(a.ui.get_palette_open() && a.ui.get_palette_items().row_count() > 20);

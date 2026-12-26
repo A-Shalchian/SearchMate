@@ -10,7 +10,8 @@ use searchmate_core::index::Filter;
 use searchmate_core::watch::Watch;
 use searchmate_core::query::Query;
 use searchmate_core::tags::Tags;
-use searchmate_core::{Index, actions, metrics, shell, sizes, unpack, verbs};
+use searchmate_core::places::{BIN, BIN_NAME, is_bin};
+use searchmate_core::{Index, actions, metrics, recycle_bin, shell, sizes, unpack, verbs};
 use slint::{ComponentHandle, ModelRc, Timer, VecModel};
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
@@ -21,6 +22,7 @@ use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::time::{Duration, Instant};
 
 const MAX_OPEN: usize = 15;
+pub const IN_BIN: &str = "It is in the Recycle Bin. Restore it first.";
 const ICON_THREADS: usize = 3;
 const THUMBNAIL_SIZES: [f32; 6] = [0.0, 0.0, 44.0, 64.0, 128.0, 256.0];
 const TYPE_AHEAD_GAP: Duration = Duration::from_millis(800);
@@ -155,6 +157,17 @@ impl Pane {
         self.tabs.borrow()[self.active.get()].path.clone()
     }
 
+    /// The rows are deleted items, which can only be restored. A search in other places can still list normal files here.
+    pub fn in_bin(&self) -> bool {
+        is_bin(&self.path()) && self.rows.items().iter().all(|i| i.bin.is_some())
+    }
+
+    /// As (place in the bin, old place).
+    pub fn deleted(&self) -> Vec<(PathBuf, PathBuf)> {
+        let items = self.rows.items();
+        self.rows.selected().into_iter().filter_map(|i| Some((items[i].bin.clone()?, self.rows.path(i)?))).collect()
+    }
+
     pub fn searching(&self) -> bool {
         !self.query.borrow().trim().is_empty()
     }
@@ -202,8 +215,10 @@ impl Pane {
         if self.is_active() {
             self.ui.focus_list();
         }
-        app().remember_folder(self.path());
-        app().used(self.path());
+        if !is_bin(&self.path()) {
+            app().remember_folder(self.path());
+            app().used(self.path());
+        }
         app().save_soon();
     }
 
@@ -246,7 +261,8 @@ impl Pane {
             self.note("Connecting\u{2026}");
         } else if self.watch.borrow().as_ref().is_none_or(|(watched, _)| *watched != path) {
             let changed = path.clone();
-            let watch = Watch::new(&path, move || {
+            let watched = if is_bin(&path) { recycle_bin::folders().into_iter().next().unwrap_or_default() } else { path.clone() };
+            let watch = Watch::new(&watched, move || {
                 let changed = changed.clone();
                 on_ui_thread(move |app| app.panes[side].disk_changed(&changed));
             });
@@ -259,7 +275,11 @@ impl Pane {
         let sizes = self.sizes.borrow().clone();
         std::thread::spawn(move || {
             let started = Instant::now();
-            let read = if is_away(&path) { remote::list(&path, show_hidden) } else { listing::read(&path, show_hidden) };
+            let read = match () {
+                () if is_bin(&path) => listing::read_bin(),
+                () if is_away(&path) => remote::list(&path, show_hidden),
+                () => listing::read(&path, show_hidden),
+            };
             let result = read.map(|mut items| {
                 listing::fill_sizes(&mut items, &sizes);
                 listing::sort(&mut items, by, ascending);
@@ -310,7 +330,7 @@ impl Pane {
             return self.run_search();
         }
         let items = self.listing.borrow().clone();
-        let message = error.unwrap_or_else(|| if items.is_empty() { "This folder is empty".into() } else { String::new() });
+        let message = error.unwrap_or_else(|| if !items.is_empty() { String::new() } else if is_bin(&self.path()) { "The Recycle Bin is empty".into() } else { "This folder is empty".into() });
         self.ui.set_message(message.into());
         let cursor = self.selected().map(|i| self.rows.items()[i].name.clone());
         let (before, scroll) = (self.selected_names(), self.ui.get_scroll_y());
@@ -362,6 +382,7 @@ impl Pane {
             self.last_row.set(row);
         }
         self.rows.set(self.path(), items);
+        self.ui.set_bin(self.in_bin());
         self.ui.set_scroll_y(0.0);
         self.ui.set_selected(-1);
     }
@@ -519,6 +540,9 @@ impl Pane {
     }
 
     pub fn open_row(&self, row: usize) {
+        if self.in_bin() {
+            return self.note(IN_BIN);
+        }
         let Some(path) = self.rows.path(row) else { return };
         match self.rows.items()[row].is_dir {
             true => self.go(path),
@@ -528,6 +552,9 @@ impl Pane {
     }
 
     pub fn open_in_tab(&self, row: usize) {
+        if self.in_bin() {
+            return self.note(IN_BIN);
+        }
         let Some(path) = self.rows.path(row) else { return };
         let is_dir = self.rows.items()[row].is_dir;
         let folder = if is_dir { Some(path) } else { path.parent().map(Path::to_path_buf) };
@@ -600,7 +627,7 @@ impl Pane {
     }
 
     pub fn measure_folders(&self) {
-        if is_away(&self.path()) || !self.ui.win.get_show_sizes() || self.sizes_cancel.borrow().is_some() {
+        if is_away(&self.path()) || is_bin(&self.path()) || !self.ui.win.get_show_sizes() || self.sizes_cancel.borrow().is_some() {
             return;
         }
         let known = self.sizes.borrow();
@@ -690,7 +717,7 @@ impl Pane {
         if self.scope.get() == Scope::Mine {
             return self.search_my_files();
         }
-        if is_away(&self.path()) {
+        if is_away(&self.path()) || is_bin(&self.path()) {
             let terms: Vec<String> = self.query.borrow().to_lowercase().split_whitespace().map(str::to_owned).collect();
             let fits = |i: &&Item| searchmate_core::score_name(&i.name.to_lowercase(), &terms) > 0;
             let items: Vec<Item> = self.listing.borrow().iter().filter(fits).cloned().collect();
@@ -772,6 +799,9 @@ impl Pane {
         let text = text.trim().trim_matches('"').to_owned();
         if text.is_empty() {
             return self.update_chrome();
+        }
+        if text.eq_ignore_ascii_case(BIN_NAME) {
+            return self.go(BIN.into());
         }
         let text = if text.len() == 2 && text.ends_with(':') { format!("{text}\\") } else { text };
         let side = self.side;

@@ -206,7 +206,7 @@ impl Rows {
         if px == 0 && (item.is_dir || !OWN_ICON.contains(&extension(&item.name).as_str())) {
             return self.type_icon(item);
         }
-        let Some(path) = self.path(row) else { return Image::default() };
+        let Some(path) = item.bin.clone().or_else(|| self.path(row)) else { return Image::default() };
         let key = IconKey { path: path.to_string_lossy().into_owned(), px, modified: item.modified };
         if let Some(cached) = self.icons.borrow().get(&key) {
             cached.used.set(self.tick());
@@ -253,11 +253,12 @@ impl Model for Rows {
         Some(Row {
             name: item.name.as_str().into(),
             icon: self.icon(row, item),
-            modified: match item.note.as_ref().or(item.folder.as_ref()) {
+            modified: match item.note.as_ref().or(item.folder.as_ref().filter(|_| item.bin.is_none())) {
                 Some(folder) => folder.as_str().into(),
                 None => shell::format_time(if self.show_added.get() { item.added } else { item.modified }).into(),
             },
-            size: if item.folder.is_some() || (item.is_dir && item.size == 0) { "".into() } else { shell::format_size(item.size).into() },
+            size: if (item.folder.is_some() && item.bin.is_none()) || (item.is_dir && item.size == 0) { "".into() } else { shell::format_size(item.size).into() },
+            place: item.folder.as_deref().filter(|_| item.bin.is_some()).unwrap_or_default().into(),
             selected: self.is_selected(row),
             cut,
             mark: if item.folder.is_none() { self.marks.borrow().get(&item.name).copied().unwrap_or(0) } else { 0 },

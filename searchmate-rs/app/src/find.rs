@@ -25,6 +25,7 @@ pub fn item(hit: Hit) -> Item {
         modified: 0,
         added: 0,
         note: None,
+        bin: None,
     }
 }
 

@@ -29,7 +29,7 @@ use pane::{Pane, Reveal, Step};
 use drives::Scope;
 use searchmate_core::fileops::Mode;
 use searchmate_core::inbox::{self, Ask, Inbox, Start};
-use searchmate_core::{actions, inside, dragdrop, drive, glass, icon::Rgba, idle, menus, metrics, places, shell, system, verbs, winmenu};
+use searchmate_core::{actions, inside, dragdrop, drive, glass, icon::Rgba, idle, menus, metrics, places, recycle_bin, shell, system, verbs, winmenu};
 use settings::Settings;
 use slint::platform::Key;
 use slint::winit_030::{EventResult, WinitWindowAccessor, winit::event::{MouseScrollDelta, WindowEvent}};
@@ -206,6 +206,15 @@ impl App {
         }
     }
 
+    fn empty_bin(&self) {
+        let owner = self.window_handle();
+        std::thread::spawn(move || {
+            shell::init_thread();
+            recycle_bin::empty(owner);
+            on_ui_thread(|app| app.panes.iter().filter(|p| p.visible() && p.in_bin()).for_each(|p| p.refresh(false)));
+        });
+    }
+
     fn choose_view(&self, view: i32) {
         self.pane().set_view(view);
         self.save_soon();
@@ -309,7 +318,6 @@ impl App {
                 self.load_places();
                 self.save_soon();
             }
-            () if path == Path::new(places::BIN) => actions::open_bin(),
             () if place.file => {
                 actions::open(&path.to_string_lossy());
                 self.used(path);
@@ -338,7 +346,7 @@ impl App {
 
     fn unpin(&self, i: usize) {
         let Some(path) = self.places.borrow().get(i).cloned() else { return };
-        if path == Path::new(places::BIN) {
+        if places::is_bin(&path) {
             self.settings.borrow_mut().no_bin = true;
         }
         self.settings.borrow_mut().pins.retain(|p| *p != path);
@@ -351,7 +359,24 @@ impl App {
         if remote::is_away(&pane.path()) && matches!(name, "new-file" | "terminal" | "vscode" | "windows-menu" | "windows-explorer" | "open-with" | "run-as-admin" | "shortcut" | "wallpaper" | "properties" | "folder-properties" | "copy-to" | "move-to" | "duplicate") {
             return pane.note("This works only for files on this computer");
         }
+        const FOR_FILES: &[&str] = &[
+            "open", "cut", "copy", "paste", "rename", "new-folder", "new-file", "duplicate", "copy-to", "move-to", "shortcut", "open-with",
+            "run-as-admin", "wallpaper", "properties", "folder-properties", "copy-folder-path", "preview", "zip", "unzip", "unzip-here", "pin",
+            "map", "duplicates", "compare", "terminal", "vscode", "windows-menu", "copy-path", "open-in-tab", "open-in-window", "windows-explorer",
+        ];
+        let tags = name.strip_prefix("tag-").is_some_and(|color| color.parse::<u8>().is_ok());
+        if pane.in_bin() && (FOR_FILES.contains(&name) || tags) {
+            return pane.note(pane::IN_BIN);
+        }
         match name {
+            "restore" => {
+                let pairs = pane.deleted();
+                if !pairs.is_empty() {
+                    self.start(files::Job::Restore(pairs));
+                }
+            }
+            "empty-bin" => self.empty_bin(),
+            "recycle" if pane.in_bin() => pane.note("It is already in the Recycle Bin"),
             "new-tab" => pane.new_tab(pane.path()),
             "new-window" => self.new_window(pane.path()),
             "back" => pane.travel(Tab::go_back),
@@ -743,7 +768,7 @@ impl App {
                 .collect();
             found.extend(pins.iter().map(|path| plain("Pinned", tab::title(path), path.clone())));
             if !no_bin {
-                found.push(Found { icon: shell::bin_icon(), file: true, ..plain("Pinned", "Recycle Bin".into(), places::BIN.into()) });
+                found.push(Found { icon: shell::bin_icon(), ..plain("Pinned", places::BIN_NAME.into(), places::BIN.into()) });
             }
             found.extend(folders);
             found.extend(recent);
@@ -771,7 +796,7 @@ impl App {
                         first: std::mem::replace(&mut last, p.group) != p.group,
                         folded: folded.iter().any(|g| g == p.group),
                         label: p.label.as_str().into(),
-                        path: if p.path == Path::new(places::BIN) { p.label.as_str().into() } else { remote::display(&p.path).into() },
+                        path: remote::display(&p.path).into(),
                         glyph: if p.path.as_os_str().is_empty() { "\u{e718}" } else if searchmate_core::phone::is_phone(&p.path) { "\u{e8ea}" } else if remote::is_away(&p.path) { "\u{e968}" } else { "" }.into(),
                         icon: p.icon.as_ref().map(rows::to_image).unwrap_or_default(),
                         detail: p.detail.as_str().into(),
@@ -959,7 +984,7 @@ fn pick_renderer() -> Result<(), slint::PlatformError> {
 
 fn explorer(args: &[String]) -> Result<(), slint::PlatformError> {
     let own_window = args.first().is_some_and(|a| a == NEW_WINDOW);
-    let asked = args.get(own_window as usize).map(|a| system::path_from_arg(a)).filter(|p| p.exists());
+    let asked = args.get(own_window as usize).map(|a| system::path_from_arg(a)).filter(|p| p.exists() || places::is_bin(p));
     let inbox = match own_window {
         true => Start::Alone,
         false => inbox::start(inbox::EXPLORER, &Ask::from_path(asked.as_deref()), |ask| {
