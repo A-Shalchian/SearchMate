@@ -299,6 +299,6 @@ mod tests {
         fs::write(root.join("bad.rar"), "nothing").unwrap();
         let report = crate::archive::extract(&root.join("bad.rar"), &Progress::default());
         assert!(report.failed.len() == 1 && report.finished.is_empty() && !root.join("bad").exists());
-        fs::remove_dir_all(&root).unwrap();
+        let _ = fs::remove_dir_all(&root);
     }
 }

@@ -259,6 +259,10 @@ pub fn extract(archive: &Path, progress: &Progress) -> Report {
         Ok(()) => report.cancelled = progress.cancel.load(Relaxed),
         Err(e) => report.failed.push((archive.to_path_buf(), e.to_string())),
     }
+    if !report.failed.is_empty() || report.cancelled {
+        // Only goes away when it is empty.
+        let _ = fs::remove_dir(&target);
+    }
     if exists(&target) {
         report.finished.push((archive.to_path_buf(), target));
     }
@@ -315,7 +319,12 @@ fn read_zip(archive: &Path, target: &Path, progress: &Progress, report: &mut Rep
             progress.done_files.fetch_add(1, Relaxed);
         },
     );
-    report.failed.extend(failed.into_inner().unwrap());
+    let failed = failed.into_inner().unwrap();
+    for (path, _) in &failed {
+        // Folders that were made for this file only. The ones that are not empty stay.
+        let _ = path.ancestors().skip(1).take_while(|p| p.starts_with(target)).try_for_each(fs::remove_dir);
+    }
+    report.failed.extend(failed);
     Ok(())
 }
 
@@ -408,6 +417,45 @@ mod tests {
             assert_eq!(io::read_to_string(zip.by_name(name).unwrap()).unwrap(), path.to_string_lossy());
         }
         drop(zip);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn every_common_kind_of_packing_is_extracted() {
+        let root = folder("kinds");
+        let text = "some text that is packed, some text that is packed";
+        for (name, method, number) in [
+            ("bzip2", CompressionMethod::Bzip2, None),
+            // Without long repeats, Deflate64 is the same as Deflate.
+            ("deflate64", CompressionMethod::Deflated, Some(9)),
+            ("unknown", CompressionMethod::Deflated, Some(77)),
+        ] {
+            let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
+            zip.start_file("in/a.txt", SimpleFileOptions::default().compression_method(method)).unwrap();
+            zip.write_all(text.as_bytes()).unwrap();
+            let mut data = zip.finish().unwrap().into_inner();
+            if let Some(number) = number {
+                data[8] = number;
+                let list = data.windows(4).position(|w| w == b"PK\x01\x02").unwrap();
+                data[list + 10] = number;
+            }
+            let archive = root.join(format!("{name}.zip"));
+            fs::write(&archive, data).unwrap();
+            let report = extract(&archive, &Progress::default());
+            if name == "unknown" {
+                assert!(report.failed.len() == 1 && report.finished.is_empty() && !root.join(name).exists(), "{report:?}");
+            } else {
+                assert!(report.failed.is_empty(), "{name}: {:?}", report.failed);
+                assert_eq!(fs::read_to_string(root.join(name).join("in\\a.txt")).unwrap(), text);
+            }
+        }
+        // Made with Python, because this library can only read LZMA.
+        let lzma = "504b03043f0002000e00000021009bcc9d892f0000003200000008000000696e2f612e747874090405005d0000800000399bc9f2e750b8c5e25da5d4fb90d72af6178d215faa83aab1931de98a9fc76bfffee4a000504b01023f003f0002000e00000021009bcc9d892f00000032000000080000000000000000000000800100000000696e2f612e747874504b0506000000000100010036000000550000000000";
+        let data: Vec<u8> = (0..lzma.len()).step_by(2).map(|i| u8::from_str_radix(&lzma[i..i + 2], 16).unwrap()).collect();
+        fs::write(root.join("lzma.zip"), data).unwrap();
+        let report = extract(&root.join("lzma.zip"), &Progress::default());
+        assert!(report.failed.is_empty(), "{:?}", report.failed);
+        assert_eq!(fs::read_to_string(root.join("lzma\\in\\a.txt")).unwrap(), text);
         fs::remove_dir_all(root).unwrap();
     }
 
