@@ -1,3 +1,4 @@
+use crate::places::{BIN, is_bin};
 use crate::{shell::init_thread, system};
 use std::cell::RefCell;
 use std::collections::VecDeque;
@@ -30,18 +31,21 @@ const HOTKEY: i32 = 2;
 const NO_KEY: u16 = 0x97;
 const HOME: &str = "::{F874310E-B6B7-47DC-BC84-B9E6B38F5903}";
 const THIS_PC: &str = "::{20D04FE0-3AEA-1069-A2D8-08002B30309D}";
+const RECYCLE_BIN: &str = "::{645FF040-5081-101B-9F08-00AA002F954E}";
 
 #[derive(Debug, PartialEq)]
 enum Place {
     Start,
     Folder(PathBuf),
-    /// Control Panel, the Recycle Bin, phones and other places that only Windows can show.
+    /// Control Panel, phones and other places that only Windows can show.
     WindowsOnly,
 }
 
 fn place(path: &str) -> Place {
     if path.eq_ignore_ascii_case(HOME) || path.eq_ignore_ascii_case(THIS_PC) {
         Place::Start
+    } else if path.eq_ignore_ascii_case(RECYCLE_BIN) {
+        Place::Folder(BIN.into())
     } else if Path::new(path).is_dir() {
         Place::Folder(path.into())
     } else {
@@ -138,7 +142,7 @@ fn swap(window: HWND) -> windows::core::Result<()> {
         return Ok(());
     }
     let _ = unsafe { ShowWindow(window, SW_HIDE) };
-    let target = target.map(|folder| selected(&view).unwrap_or(folder));
+    let target = target.map(|folder| Some(&folder).filter(|f| !is_bin(f)).and_then(|_| selected(&view)).unwrap_or(folder));
     match system::open_explorer(target.as_deref()) {
         Ok(process) => {
             let closed = unsafe { browser.Quit() };
@@ -242,7 +246,7 @@ mod tests {
         assert_eq!(place(&folder.to_string_lossy()), Place::Folder(folder));
         assert_eq!(place(&HOME.to_lowercase()), Place::Start);
         assert_eq!(place(THIS_PC), Place::Start);
-        assert_eq!(place("::{645FF040-5081-101B-9F08-00AA002F954E}"), Place::WindowsOnly, "Recycle Bin");
+        assert_eq!(place(RECYCLE_BIN), Place::Folder(BIN.into()));
         assert_eq!(place(""), Place::WindowsOnly);
     }
 }
