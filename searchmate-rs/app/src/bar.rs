@@ -105,6 +105,7 @@ fn update_clicked() {
         let done = update::install(&new, waiting);
         let _ = slint::invoke_from_event_loop(move || match done {
             Ok(()) => drop(slint::quit_event_loop()),
+            Err(e) if e.kind() == std::io::ErrorKind::ResourceBusy => update_text(&e.to_string(), true),
             Err(e) => update_text(&format!("Update failed: {e}"), true),
         });
     });

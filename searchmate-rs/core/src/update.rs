@@ -29,7 +29,10 @@ pub fn check() -> io::Result<Option<Update>> {
 
 /// Downloads the installer, checks it, and starts it. The installer replaces this program, so quit right after.
 /// It also closes every explorer window, so it waits for their file work. `on_wait` is called when it has to.
+/// Fails with `ResourceBusy` while another window or the tray is already installing.
 pub fn install(update: &Update, on_wait: impl FnOnce()) -> io::Result<()> {
+    let _alone = crate::working::Working::alone("SearchMate.Updating")
+        .ok_or_else(|| io::Error::new(io::ErrorKind::ResourceBusy, "The update is already on its way"))?;
     let data = get(&format!("{LATEST}{}", update.file))?;
     if base64(&sha512(&data)) != update.sha512 {
         return Err(io::Error::other("The download is damaged. Try again later."));

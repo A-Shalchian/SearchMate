@@ -3,7 +3,7 @@
 use crate::shell::wide;
 use std::ptr::null;
 use std::time::Duration;
-use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
+use windows_sys::Win32::Foundation::{CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE};
 use windows_sys::Win32::System::Threading::{CreateEventW, OpenEventW, SYNCHRONIZATION_SYNCHRONIZE};
 
 const NAME: &str = "SearchMate.Working";
@@ -15,6 +15,12 @@ pub struct Working(HANDLE);
 impl Working {
     pub fn start() -> Working {
         Working::named(NAME)
+    }
+
+    /// Nothing when someone else holds this name.
+    pub fn alone(name: &str) -> Option<Working> {
+        let mine = Working(unsafe { CreateEventW(null(), 1, 0, event(name).as_ptr()) });
+        (unsafe { GetLastError() } != ERROR_ALREADY_EXISTS).then_some(mine)
     }
 
     fn named(name: &str) -> Working {
@@ -58,6 +64,15 @@ fn wait(name: &str, on_wait: impl FnOnce()) {
 mod tests {
     use super::*;
     use std::sync::mpsc::channel;
+
+    #[test]
+    fn only_one_can_be_alone() {
+        let name = format!("SearchMate.TestAlone{}", std::process::id());
+        let first = Working::alone(&name);
+        assert!(first.is_some() && Working::alone(&name).is_none());
+        drop(first);
+        assert!(Working::alone(&name).is_some());
+    }
 
     #[test]
     fn waits_until_the_last_window_is_done() {
