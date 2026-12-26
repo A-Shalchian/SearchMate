@@ -64,12 +64,25 @@ fn update_text(text: &str, enabled: bool) {
     });
 }
 
+/// The tray menu keeps offering the update, so one notification for each version is enough.
+fn tell_once(version: &str) {
+    if single::is_test_copy() || config::load().update_shown == version {
+        return;
+    }
+    let title = format!("SearchMate {version} is ready");
+    let text = "Click here to install it. SearchMate closes for a moment and opens again.";
+    if TRAY.with_borrow(|tray| tray.as_ref().is_some_and(|t| t.notify(&title, text))) {
+        let _ = config::set("updateShown", version.into());
+    }
+}
+
 fn check_for_updates() {
     std::thread::spawn(|| {
         let found = update::check();
         let _ = slint::invoke_from_event_loop(move || match found {
             Ok(Some(new)) => {
                 update_text(&format!("Install update {}", new.version), true);
+                tell_once(&new.version);
                 FOUND.set(Some(new));
             }
             Ok(None) => update_text(&format!("Up to date ({})", update::VERSION), true),

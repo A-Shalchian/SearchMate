@@ -10,7 +10,7 @@ SearchMate is rewritten in Rust, and it now comes with its own file explorer.
 - New files show up in the results as soon as they are on the disk.
 - The installer is 7 MB. It was 89 MB.
 - You can start it with Windows from the tray menu.
-- It looks for updates once a day and installs one only after you click.
+- It looks for updates once a day. A Windows notification tells you when one is ready, and it installs only after you click.
 - Your last searches are listed when the box is empty. You can clear them or turn this off in the settings.
 
 **Apps.** Type the name of an app and press Enter to open it.

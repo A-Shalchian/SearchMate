@@ -44,6 +44,8 @@ pub struct Config {
     pub preview: bool,
     /// Newest first.
     pub recent: Vec<String>,
+    /// The newest version the user was already told about.
+    pub update_shown: String,
 }
 
 impl Default for Config {
@@ -128,6 +130,7 @@ fn parse(text: &str) -> Config {
         remember: all["rememberSearches"].as_bool().unwrap_or(true),
         preview: all["preview"].as_bool().unwrap_or(false),
         recent: list("recentSearches"),
+        update_shown: all["updateShown"].as_str().unwrap_or_default().to_owned(),
     }
 }
 

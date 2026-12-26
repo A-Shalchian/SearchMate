@@ -1,6 +1,18 @@
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use tray_icon::menu::{CheckMenuItem, Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem};
 use tray_icon::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
+use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+use windows_sys::Win32::UI::Shell::{
+    DefSubclassProc, NIF_INFO, NIIF_INFO, NIIF_RESPECT_QUIET_TIME, NIM_MODIFY, NIN_BALLOONUSERCLICK, NOTIFYICONDATAW, SetWindowSubclass,
+    Shell_NotifyIconW,
+};
+
+/// The message that the tray-icon crate gives to its icon. It has no notifications of its own.
+const ICON_MESSAGE: u32 = 6002;
+/// The crate counts its icons and other things up from 1 and keeps the number to itself. Windows refuses a wrong one.
+const ICON_NUMBERS: std::ops::RangeInclusive<u32> = 1..=8;
+
+static NOTICE_CLICKED: OnceLock<Box<dyn Fn() + Send + Sync>> = OnceLock::new();
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum TrayCommand {
@@ -35,6 +47,44 @@ impl Tray {
         self.update.set_text(text);
         self.update.set_enabled(enabled);
     }
+
+    /// Shows a Windows notification. A click on it sends `TrayCommand::Update`. False when Windows would not take it.
+    pub fn notify(&self, title: &str, text: &str) -> bool {
+        notify(&self.icon, title, text)
+    }
+}
+
+fn notify(icon: &TrayIcon, title: &str, text: &str) -> bool {
+    let mut data = NOTIFYICONDATAW {
+        cbSize: size_of::<NOTIFYICONDATAW>() as u32,
+        hWnd: icon.window_handle() as _,
+        uFlags: NIF_INFO,
+        dwInfoFlags: NIIF_INFO | NIIF_RESPECT_QUIET_TIME,
+        ..Default::default()
+    };
+    copy_text(&mut data.szInfoTitle, title);
+    copy_text(&mut data.szInfo, text);
+    ICON_NUMBERS.into_iter().any(|number| {
+        data.uID = number;
+        unsafe { Shell_NotifyIconW(NIM_MODIFY, &data) != 0 }
+    })
+}
+
+/// Cuts the text when it is too long and always leaves the zero at the end.
+fn copy_text(to: &mut [u16], text: &str) {
+    let room = to.len() - 1;
+    for (to, from) in to[..room].iter_mut().zip(text.encode_utf16()) {
+        *to = from;
+    }
+}
+
+unsafe extern "system" fn on_message(window: HWND, message: u32, w: WPARAM, l: LPARAM, _: usize, _: usize) -> LRESULT {
+    if message == ICON_MESSAGE && l as u32 == NIN_BALLOONUSERCLICK {
+        if let Some(clicked) = NOTICE_CLICKED.get() {
+            clicked();
+        }
+    }
+    unsafe { DefSubclassProc(window, message, w, l) }
 }
 
 /// Must be called on the thread that runs the window event loop: Windows sends the
@@ -63,6 +113,9 @@ pub fn create(tooltip: &str, on_command: impl Fn(TrayCommand) + Send + Sync + 's
         .map_err(|e| e.to_string())?;
 
     let on_command = Arc::new(on_command);
+    let clicked = on_command.clone();
+    let _ = NOTICE_CLICKED.set(Box::new(move || clicked(TrayCommand::Update)));
+    unsafe { SetWindowSubclass(tray.window_handle() as _, Some(on_message), 1, 0) };
     let cb = on_command.clone();
     TrayIconEvent::set_event_handler(Some(move |ev: TrayIconEvent| {
         if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = ev {
@@ -87,4 +140,27 @@ pub fn create(tooltip: &str, on_command: impl Fn(TrayCommand) + Send + Sync + 's
     })));
 
     Ok(Tray { icon: tray, startup, main_explorer, update })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn long_text_is_cut_and_still_ends() {
+        let mut room = [0u16; 4];
+        copy_text(&mut room, "ab");
+        assert_eq!(room, [97, 98, 0, 0]);
+        copy_text(&mut room, "abcdef");
+        assert_eq!(room, [97, 98, 99, 0]);
+    }
+
+    #[test]
+    #[ignore = "shows a notification on the screen"]
+    fn windows_takes_a_notification() {
+        let picture = tray_icon::Icon::from_rgba(vec![120; 16 * 16 * 4], 16, 16).unwrap();
+        let icon = TrayIconBuilder::new().with_icon(picture).build().unwrap();
+        assert!(notify(&icon, "SearchMate test", "This is a test. It goes away by itself."));
+        std::thread::sleep(std::time::Duration::from_secs(1));
+    }
 }
