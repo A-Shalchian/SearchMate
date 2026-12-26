@@ -222,7 +222,14 @@ pub fn extract_here(archive: &Path, progress: &Progress) -> Report {
     let mut report = extract(archive, progress);
     let Some((_, made)) = report.finished.pop() else { return report };
     let Some(folder) = archive.parent() else { return report };
-    let mut inside: Vec<_> = fs::read_dir(&made).map(|list| list.flatten().map(|e| e.path()).collect()).unwrap_or_default();
+    let mut inside: Vec<_> = match fs::read_dir(&made).and_then(|list| list.map(|e| Ok(e?.path())).collect()) {
+        Ok(inside) => inside,
+        Err(e) => {
+            report.failed.push((made.clone(), format!("The files stay in this folder. {e}")));
+            report.finished.push((archive.to_path_buf(), made));
+            return report;
+        }
+    };
     inside.sort();
     // An item with the same name as the new folder can't leave it, so the folder steps aside first.
     let aside = free_name(folder.join(format!("{} (extracting)", made.file_name().unwrap_or_default().to_string_lossy())));
