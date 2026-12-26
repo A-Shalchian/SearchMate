@@ -11,9 +11,13 @@ pub struct Query {
     pub names: String,
     pub text: Option<String>,
     types: Vec<String>,
-    folders: Option<bool>,
+    /// `type:folder` and `type:file`, next to the endings in `types`.
+    any_folder: bool,
+    any_file: bool,
     size: Option<(u64, u64)>,
     days: Option<(u64, u64)>,
+    /// Why a filter can't be used.
+    pub problem: Option<String>,
 }
 
 impl Query {
@@ -44,19 +48,25 @@ impl Query {
             "type" | "ext" => {
                 for kind in value.to_lowercase().split(',') {
                     match kind.trim_start_matches('.') {
-                        "folder" => self.folders = Some(true),
-                        "file" => self.folders = Some(false),
+                        "folder" | "folders" => self.any_folder = true,
+                        "file" | "files" => self.any_file = true,
                         kind => self.types.extend(group(kind).iter().map(|s| (*s).to_owned()).chain([kind.to_owned()])),
                     }
                 }
             }
             "size" => match range(value, size) {
                 Some(size) => self.size = Some(size),
-                None => return false,
+                None => {
+                    self.problem = Some(format!("Can't read the size {value}. Try size:>10mb"));
+                    return false;
+                }
             },
             "date" => match date(value, today) {
                 Some(days) => self.days = Some(days),
-                None => return false,
+                None => {
+                    self.problem = Some(format!("Can't read the date {value}. Try date:week or date:2025-03-14"));
+                    return false;
+                }
             },
             "text" => self.text = Some(value.to_owned()),
             _ => return false,
@@ -69,7 +79,11 @@ impl Query {
     }
 
     pub fn has_filter(&self) -> bool {
-        self.text.is_some() || !self.types.is_empty() || self.folders.is_some() || self.needs_disk()
+        self.text.is_some() || self.has_type() || self.needs_disk()
+    }
+
+    fn has_type(&self) -> bool {
+        self.any_folder || self.any_file || !self.types.is_empty()
     }
 
     /// Sizes and dates are not in the index, so these searches have to look at each file.
@@ -78,12 +92,12 @@ impl Query {
     }
 
     pub fn fits_name(&self, lower_name: &str, is_dir: bool) -> bool {
-        if is_dir && (self.text.is_some() || self.size.is_some() || !self.types.is_empty()) {
-            return false;
+        if is_dir {
+            return self.text.is_none() && self.size.is_none() && (self.any_folder || !self.has_type());
         }
-        self.folders.is_none_or(|folders| folders == is_dir)
-            && (self.types.is_empty()
-                || lower_name.rsplit_once('.').is_some_and(|(_, ext)| self.types.iter().any(|t| t == ext)))
+        self.any_file
+            || !self.has_type()
+            || lower_name.rsplit_once('.').is_some_and(|(_, ext)| self.types.iter().any(|t| t == ext))
     }
 
     pub fn fits_disk(&self, size: u64, modified: u64) -> bool {
@@ -173,12 +187,17 @@ fn period(text: &str) -> Option<(u64, u64)> {
     let (first, next) = match parts[..] {
         [y] if (1601..=9999).contains(&y) => (day(y, 1, 1), day(y + 1, 1, 1)),
         [y, m] if (1601..=9999).contains(&y) && (1..=12).contains(&m) => {
-            (day(y, m, 1), if m == 12 { day(y + 1, 1, 1) } else { day(y, m + 1, 1) })
+            (day(y, m, 1), day(y, m, 1) + days_in(y, m))
         }
-        [y, m, d] if (1601..=9999).contains(&y) && (1..=12).contains(&m) && (1..=31).contains(&d) => (day(y, m, d), day(y, m, d) + 1),
+        [y, m, d] if (1601..=9999).contains(&y) && (1..=12).contains(&m) && (1..=days_in(y, m)).contains(&d) => (day(y, m, d), day(y, m, d) + 1),
         _ => return None,
     };
     Some((first as u64, next as u64 - 1))
+}
+
+fn days_in(y: i64, m: i64) -> i64 {
+    let (next_y, next_m) = if m == 12 { (y + 1, 1) } else { (y, m + 1) };
+    day(next_y, next_m, 1) - day(y, m, 1)
 }
 
 /// Days since 1601-01-01, the start of Windows file times.
@@ -216,6 +235,11 @@ mod tests {
         assert_eq!(Query::parse("c:foo size:big").names, "c:foo size:big");
         assert!(Query::parse("type:").is_empty());
         assert!(Query::parse("type:folder").fits_name("x", true));
+        assert!(Query::parse("type:folders").fits_name("x", true) && !Query::parse("type:folders").fits_name("x.txt", false));
+        assert!(Query::parse("type:files").fits_name("x", false) && !Query::parse("type:files").fits_name("x", true));
+        let both = Query::parse("type:folder,pdf");
+        assert!(both.fits_name("x", true) && both.fits_name("a.pdf", false) && !both.fits_name("a.txt", false));
+        assert!(Query::parse("size:big").problem.is_some() && q.problem.is_none());
         assert_eq!(Query::parse("size:1k-2k").size, Some((1024, 2048)));
         assert_eq!(Query::parse("size:<1.5kb").size, Some((0, 1536)));
     }
@@ -227,6 +251,9 @@ mod tests {
         assert_eq!(period("2024-02"), Some((day(2024, 2, 1) as u64, day(2024, 2, 29) as u64)));
         assert_eq!(period("2025-12").unwrap().1, day(2025, 12, 31) as u64);
         assert_eq!(period("2025-13"), None);
+        assert_eq!((period("2024-02-30"), period("2023-02-29"), period("2025-12-32")), (None, None, None));
+        assert!(period("2024-02-29").is_some() && period("2025-12-31").is_some());
+        assert!(Query::parse("date:2024-02-31").problem.unwrap().contains("2024-02-31"));
         let q = Query::parse_on("date:week", 1000);
         assert_eq!(q.days, Some((993, u64::MAX)));
         assert!(Query::parse("date:today").fits_disk(0, now()));

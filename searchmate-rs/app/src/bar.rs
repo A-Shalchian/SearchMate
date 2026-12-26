@@ -381,7 +381,11 @@ fn find(ui: &SearchWindow, keep_selected: bool) {
         return ui.set_results(ModelRc::new(VecModel::from(recent_items())));
     }
     let only_folders = CONFIG.with_borrow(|c| c.only_folders);
-    if !Query::parse(&query).needs_disk() {
+    let parsed = Query::parse(&query);
+    if let Some(why) = &parsed.problem {
+        ui.set_note(why.as_str().into());
+    }
+    if !parsed.needs_disk() || parsed.problem.is_some() {
         return show_found(ui, search_query(&index, &query, MAX_RESULTS, only_folders, || false), keep_selected);
     }
     if !keep_selected {

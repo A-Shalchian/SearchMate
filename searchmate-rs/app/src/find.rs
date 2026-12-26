@@ -65,6 +65,10 @@ impl Pane {
             self.note("Add a value, for example type:pdf, size:>10mb, date:week or text:invoice");
             return self.show_results(Vec::new());
         }
+        if let Some(why) = &query.problem {
+            self.note(why);
+            return self.show_results(Vec::new());
+        }
         let started = Instant::now();
         if !query.needs_disk() && query.text.is_none() {
             let items: Vec<Item> = candidates(&index, &query, MAX_RESULTS).into_iter().map(item).collect();
