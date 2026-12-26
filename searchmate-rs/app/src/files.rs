@@ -7,7 +7,7 @@ use searchmate_core::{actions, archive, bulk, clipboard, glass, metrics, shell, 
 use slint::winit_030::WinitWindowAccessor;
 use slint::{ComponentHandle, Timer};
 use std::cell::{Cell, RefCell};
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::Ordering::Relaxed;
@@ -55,6 +55,28 @@ impl Job {
             _ => None,
         }
     }
+
+    /// For a job that undoes something: what it still has to do.
+    fn not_undone(self, report: &Report) -> Option<Undo> {
+        let done: HashSet<&PathBuf> = report.finished.iter().map(|(from, _)| from).collect();
+        let left = |path: &PathBuf| !done.contains(path) && exists(path);
+        let turned = |pairs: Vec<(PathBuf, PathBuf)>| -> Vec<_> { pairs.into_iter().filter(|(now, _)| left(now)).map(|(now, old)| (old, now)).collect() };
+        let undo = match self {
+            Job::MoveBack(pairs, mut parts) => {
+                parts.files.retain(|(_, now)| left(now));
+                Undo::Move(turned(pairs), parts)
+            }
+            Job::TakeBack(paths) => Undo::Create(paths.into_iter().filter(left).collect()),
+            Job::Restore(pairs) => Undo::Recycle(turned(pairs)),
+            Job::Rename { pairs, back: true } => Undo::Rename(turned(pairs)),
+            _ => return None,
+        };
+        (!undo.is_empty()).then_some(undo)
+    }
+}
+
+fn exists(path: &PathBuf) -> bool {
+    path.symlink_metadata().is_ok()
 }
 
 enum Undo {
@@ -64,8 +86,20 @@ enum Undo {
     Recycle(Vec<(PathBuf, PathBuf)>),
 }
 
+impl Undo {
+    fn is_empty(&self) -> bool {
+        match self {
+            Undo::Move(pairs, parts) => pairs.is_empty() && parts.files.is_empty(),
+            Undo::Create(paths) => paths.is_empty(),
+            Undo::Rename(pairs) | Undo::Recycle(pairs) => pairs.is_empty(),
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct Files {
+    /// Cut files that are on their way.
+    moving: RefCell<Vec<PathBuf>>,
     waiting: RefCell<VecDeque<Job>>,
     progress: RefCell<Option<Arc<Progress>>>,
     undo: RefCell<Vec<Undo>>,
@@ -107,11 +141,28 @@ impl App {
     pub fn paste(&self) {
         let Some((sources, cut)) = clipboard::files() else { return self.note("No files on the clipboard") };
         if cut {
-            clipboard::clear();
-            self.mark_cut(Vec::new());
+            if self.busy() && *self.files.moving.borrow() == sources {
+                return self.note("These files are already being moved");
+            }
+            *self.files.moving.borrow_mut() = sources.clone();
         }
         let mode = if cut { Mode::Move } else { Mode::Copy };
         self.start(Job::Paste { sources, dest: self.pane().path(), mode });
+    }
+
+    /// Files that did not move stay cut, so that pasting again can finish the job.
+    fn settle_cut(&self, sources: &[PathBuf], complete: bool) {
+        self.files.moving.borrow_mut().retain(|p| !sources.contains(p));
+        if clipboard::files().is_none_or(|(now, cut)| !cut || now != sources) {
+            return;
+        }
+        let left: Vec<PathBuf> = if complete { Vec::new() } else { sources.iter().filter(|p| is_away(p) || exists(p)).cloned().collect() };
+        if left.is_empty() {
+            clipboard::clear();
+        } else if left.len() < sources.len() {
+            clipboard::set_files(&left, true);
+        }
+        self.mark_cut(left);
     }
 
     pub fn recycle(&self) {
@@ -158,7 +209,8 @@ impl App {
     }
 
     pub fn cancel_job(&self) {
-        self.files.waiting.borrow_mut().clear();
+        let waiting = std::mem::take(&mut *self.files.waiting.borrow_mut());
+        waiting.into_iter().rev().filter_map(|job| job.not_undone(&Report::default())).for_each(|undo| self.remember(undo));
         if let Some(progress) = &*self.files.progress.borrow() {
             progress.cancel.store(true, Relaxed);
         }
@@ -291,11 +343,19 @@ impl App {
         if let Some(undo) = undo.filter(|_| !made.is_empty() && !made.iter().any(|p| is_away(p))) {
             self.remember(undo);
         }
+        let complete = report.failed.is_empty() && !report.cancelled;
+        if let Job::Paste { sources, .. } = &job {
+            self.settle_cut(sources, complete && !report.used_windows);
+        }
+        let not_undone = if complete { None } else { job.not_undone(&report) };
+        let goes_on = not_undone.is_some();
+        not_undone.into_iter().for_each(|undo| self.remember(undo));
         let said = match report.failed.first() {
             Some((path, why)) => {
                 let more = if report.failed.len() > 1 { format!(" and {} more", report.failed.len() - 1) } else { String::new() };
                 format!("{said}. Failed: {}{more}. {why}", name_of(path)).trim_start_matches(". ").to_owned()
             }
+            None if report.cancelled && goes_on => format!("Cancelled. {said}. Press Ctrl+Z to go on."),
             None if report.cancelled && some > 0 => format!("Cancelled. {said}. Press Ctrl+Z to undo that."),
             None if report.cancelled => format!("Cancelled. {said}").trim_end().to_owned(),
             None if report.used_windows => "Done".into(),
@@ -477,4 +537,29 @@ impl Pane {
 
 fn name_of(path: &Path) -> String {
     path.file_name().unwrap_or(path.as_os_str()).to_string_lossy().into_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_failed_undo_keeps_what_is_left() {
+        let root = std::env::temp_dir().join(format!("sm-undo-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let [done, left, gone] = ["done", "left", "gone"].map(|n| root.join(n));
+        std::fs::write(&left, "x").unwrap();
+        std::fs::write(&done, "x").unwrap();
+        let old = |p: &PathBuf| p.with_extension("old");
+        let pairs = || [&done, &left, &gone].map(|p| (p.clone(), old(p))).to_vec();
+        let report = Report { finished: vec![(done.clone(), old(&done))], ..Default::default() };
+        let kept = vec![(old(&left), left.clone())];
+        assert!(matches!(Job::MoveBack(pairs(), Parts::default()).not_undone(&report), Some(Undo::Move(p, _)) if p == kept));
+        assert!(matches!(Job::Restore(pairs()).not_undone(&report), Some(Undo::Recycle(p)) if p == kept));
+        assert!(matches!(Job::Rename { pairs: pairs(), back: true }.not_undone(&report), Some(Undo::Rename(p)) if p == kept));
+        assert!(matches!(Job::TakeBack(vec![done.clone(), left.clone()]).not_undone(&report), Some(Undo::Create(p)) if p == [left.clone()]));
+        assert!(Job::TakeBack(vec![gone]).not_undone(&report).is_none());
+        assert!(Job::Recycle(vec![left]).not_undone(&report).is_none(), "only an undo is kept");
+        std::fs::remove_dir_all(root).unwrap();
+    }
 }
