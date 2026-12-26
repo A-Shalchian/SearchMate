@@ -8,7 +8,7 @@ use searchmate_core::{glass, hotkey, index, shell, system};
 use serde_json::{Value, json};
 use slint::platform::Key;
 use slint::winit_030::{EventResult, WinitWindowAccessor};
-use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
+use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 
@@ -92,41 +92,53 @@ fn connect(ui: &SettingsWindow) {
         std::thread::spawn(move || {
             let Some(folder) = shell::pick_folder(owner) else { return };
             let _ = slint::invoke_from_event_loop(move || {
-                let mut folders = folders(&config::load());
-                if !folders.contains(&folder) {
-                    folders.push(folder);
-                    save("searchPaths", json!(folders));
-                }
+                say(config::change("searchPaths", |now| {
+                    let mut folders = folders(&now);
+                    (!folders.contains(&folder)).then(|| {
+                        folders.push(folder);
+                        json!(folders)
+                    })
+                }));
             });
         });
     });
     ui.on_remove_folder(|i| {
-        let mut folders = folders(&config::load());
-        if folders.len() == 1 {
-            return with_window(|ui| ui.set_problem("At least one folder has to stay.".into()));
-        }
-        if (i as usize) < folders.len() {
-            folders.remove(i as usize);
-            save("searchPaths", json!(folders));
+        let Some(gone) = shown(i, SettingsWindow::get_folders) else { return };
+        let mut is_last = false;
+        say(config::change("searchPaths", |now| {
+            let mut folders = folders(&now);
+            folders.retain(|f| f.to_string_lossy() != gone.as_str());
+            is_last = folders.is_empty();
+            (!is_last).then(|| json!(folders))
+        }));
+        if is_last {
+            with_window(|ui| ui.set_problem("At least one folder has to stay.".into()));
         }
     });
     ui.on_add_skipped(|name| {
-        let (name, mut names) = (name.trim().to_owned(), config::load().excludes);
-        if !name.is_empty() && !names.contains(&name) {
-            names.push(name);
-            save("excludePatterns", json!(names));
-        }
+        let name = name.trim().to_owned();
+        say(config::change("excludePatterns", |now| {
+            let mut names = now.excludes;
+            (!name.is_empty() && !names.contains(&name)).then(|| {
+                names.push(name);
+                json!(names)
+            })
+        }));
     });
     ui.on_remove_skipped(|i| {
-        let mut names = config::load().excludes;
-        if (i as usize) < names.len() {
-            names.remove(i as usize);
-            save("excludePatterns", json!(names));
-        }
+        let Some(gone) = shown(i, SettingsWindow::get_skipped) else { return };
+        say(config::change("excludePatterns", |now| {
+            Some(json!(now.excludes.into_iter().filter(|n| *n != gone.as_str()).collect::<Vec<_>>()))
+        }));
     });
     ui.on_clear_recent(|| save("recentSearches", json!([])));
     ui.on_update(update_clicked);
     ui.on_leave(|| drop(slint::quit_event_loop()));
+}
+
+/// The text of a row. The list in the file can be another one by now, so its place there means nothing.
+fn shown(i: i32, list: fn(&SettingsWindow) -> ModelRc<SharedString>) -> Option<SharedString> {
+    WINDOW.with_borrow(|w| list(w.as_ref()?).row_data(i as usize))
 }
 
 fn folders(config: &Config) -> Vec<PathBuf> {
@@ -225,6 +237,7 @@ fn update_clicked() {
             let done = update::install(&new, waiting);
             let _ = slint::invoke_from_event_loop(move || match done {
                 Ok(()) => drop(slint::quit_event_loop()),
+                Err(e) if e.kind() == std::io::ErrorKind::ResourceBusy => say(e.to_string(), "Try again"),
                 Err(e) => say(format!("Update failed. {e}"), "Try again"),
             });
         });

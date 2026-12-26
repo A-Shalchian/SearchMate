@@ -100,13 +100,20 @@ pub fn load() -> Config {
 
 /// Changes one setting and leaves the rest of the file alone.
 pub fn set(key: &str, value: Value) -> std::io::Result<()> {
-    set_in(&dir().ok_or_else(|| std::io::Error::other("There is no settings folder"))?, key, value)
+    change(key, |_| Some(value))
 }
 
-fn set_in(folder: &Path, key: &str, value: Value) -> std::io::Result<()> {
+/// Makes the new value out of what is in the file now, and changes nothing when that can't be read.
+pub fn change(key: &str, make: impl FnOnce(Config) -> Option<Value>) -> std::io::Result<()> {
+    change_in(&dir().ok_or_else(|| std::io::Error::other("There is no settings folder"))?, key, make)
+}
+
+fn change_in(folder: &Path, key: &str, make: impl FnOnce(Config) -> Option<Value>) -> std::io::Result<()> {
     std::fs::create_dir_all(folder)?;
     let file = folder.join("config.json");
-    let mut all = match read_text(&file)?.map(|text| serde_json::from_str::<Map<String, Value>>(&text)) {
+    let text = read_text(&file)?;
+    let Some(value) = make(parse(text.as_deref().unwrap_or_default())) else { return Ok(()) };
+    let mut all = match text.map(|text| serde_json::from_str::<Map<String, Value>>(&text)) {
         Some(Ok(all)) => all,
         Some(Err(_)) => {
             std::fs::copy(&file, damaged(&file))?;
@@ -122,11 +129,10 @@ fn set_in(folder: &Path, key: &str, value: Value) -> std::io::Result<()> {
 
 pub fn remember_search(text: &str) {
     let text = text.trim();
-    let now = load();
-    if !now.remember || text.chars().count() < 2 || now.recent.first().is_some_and(|r| r == text) {
-        return;
-    }
-    let _ = set("recentSearches", json!(with_recent(now.recent, text)));
+    let _ = change("recentSearches", |now| {
+        let skip = !now.remember || text.chars().count() < 2 || now.recent.first().is_some_and(|r| r == text);
+        (!skip).then(|| json!(with_recent(now.recent, text)))
+    });
 }
 
 fn with_recent(mut recent: Vec<String>, text: &str) -> Vec<String> {
@@ -191,17 +197,18 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("sm-config-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let (file, backup) = (dir.join("config.json"), dir.join("config-damaged.json"));
-        set_in(&dir, "theme", json!("dark")).unwrap();
+        change_in(&dir, "theme", |_| Some(json!("dark"))).unwrap();
         let held = std::fs::OpenOptions::new().read(true).share_mode(4).open(&file).unwrap();
-        assert!(set_in(&dir, "color", json!("blue")).is_err());
+        assert!(change_in(&dir, "color", |_| Some(json!("blue"))).is_err());
+        assert!(change_in(&dir, "excludePatterns", |_| panic!("nothing is known here")).is_err());
         drop(held);
-        set_in(&dir, "color", json!("blue")).unwrap();
+        change_in(&dir, "color", |_| Some(json!("blue"))).unwrap();
         let now = parse(&read_text(&file).unwrap().unwrap());
         assert_eq!((now.theme, COLORS[now.color], backup.exists()), (Theme::Dark, "blue", false));
 
         let old: Vec<u8> = "\u{feff}{\"theme\":\"dark\"}".encode_utf16().flat_map(u16::to_le_bytes).collect();
         std::fs::write(&file, &old).unwrap();
-        set_in(&dir, "color", json!("rose")).unwrap();
+        change_in(&dir, "color", |_| Some(json!("rose"))).unwrap();
         assert_eq!(std::fs::read(&backup).unwrap(), old);
         assert_eq!(read_text(&dir.join("none")).unwrap(), None);
 
