@@ -835,7 +835,8 @@ fn count(n: usize, noun: &str) -> String {
 
 fn build(settings: Settings, folder: Option<PathBuf>) -> Result<Rc<App>, slint::PlatformError> {
     let ui = Explorer::new()?;
-    let keep_tabs = folder.is_none();
+    // Tabs that could not be read must not be replaced by the one this window starts with.
+    let keep_tabs = folder.is_none() && !settings.unread;
     let mut tabs = if keep_tabs { settings.tabs.clone() } else { Default::default() };
     if tabs[0].is_empty() {
         tabs[0].push(folder.or_else(dirs::home_dir).unwrap_or_else(|| "C:\\".into()));

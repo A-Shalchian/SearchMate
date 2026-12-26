@@ -24,6 +24,8 @@ pub struct Settings {
     pub folded: Vec<String>,
     /// Folders with an order of their own, the last changed one at the end.
     pub sorts: Vec<(PathBuf, (SortBy, bool))>,
+    /// The file could not be read at the start, so the tabs in it are not known.
+    pub unread: bool,
 }
 
 fn usual_sort(folder: &Path) -> (SortBy, bool) {
@@ -38,7 +40,10 @@ fn file() -> Option<PathBuf> {
 
 impl Settings {
     pub fn load() -> Settings {
-        Settings::saved().ok().flatten().unwrap_or_default()
+        match Settings::saved() {
+            Ok(saved) => saved.unwrap_or_default(),
+            Err(_) => Settings { unread: true, ..Settings::default() },
+        }
     }
 
     fn saved() -> std::io::Result<Option<Settings>> {
@@ -174,6 +179,7 @@ mod tests {
             no_bin: true,
             folded: vec!["Drives".into()],
             sorts: vec![("C:\\a,b".into(), (SortBy::Added, false))],
+            unread: false,
         };
         assert_eq!(Settings::parse(&s.to_text()), s);
         assert_eq!(Settings::parse("junk\nview=x\n"), Settings::default());
