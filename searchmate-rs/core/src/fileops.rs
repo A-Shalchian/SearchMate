@@ -257,8 +257,11 @@ fn scan(from: &Path, to: &Path, root: usize) -> Option<Tree> {
         }
         match fs::read_dir(real(&from)) {
             Ok(entries) => {
-                for entry in entries.flatten() {
-                    queue.push((from.join(entry.file_name()), to.join(entry.file_name()), entry.metadata()));
+                for entry in entries {
+                    match entry {
+                        Ok(entry) => queue.push((from.join(entry.file_name()), to.join(entry.file_name()), entry.metadata())),
+                        Err(e) => tree.unreadable.push((from.clone(), format!("Some files in it can't be listed. {e}"))),
+                    }
                 }
                 tree.dirs.push((from, to));
             }

@@ -93,7 +93,12 @@ fn write_zip(sources: &[PathBuf], target: &Path, progress: &Progress, report: &m
         }
         match fs::read_dir(real(&path)) {
             Ok(entries) => {
-                queue.extend(entries.flatten().map(|e| (path.join(e.file_name()), format!("{name}/{}", e.file_name().to_string_lossy()))));
+                for entry in entries {
+                    match entry {
+                        Ok(e) => queue.push((path.join(e.file_name()), format!("{name}/{}", e.file_name().to_string_lossy()))),
+                        Err(e) => report.failed.push((path.clone(), format!("Some files in it can't be listed. {e}"))),
+                    }
+                }
                 dirs.push(name);
             }
             Err(e) => report.failed.push((path, e.to_string())),
