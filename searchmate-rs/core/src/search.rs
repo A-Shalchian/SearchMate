@@ -17,6 +17,16 @@ pub fn search(index: &Index, query: &str, max: usize) -> Vec<Hit> {
 
 /// Only entries that `fits` accepts, by lowercase name and whether it is a folder. An empty query gives all of them.
 pub fn search_where(index: &Index, query: &str, max: usize, fits: impl Fn(&str, bool) -> bool + Sync) -> Vec<Hit> {
+    best(index, query, max, fits).into_iter().map(|found| hit(index, found)).collect()
+}
+
+fn hit(index: &Index, (score, i): (u32, usize)) -> Hit {
+    let e = &index.entries[i];
+    Hit { name: index.name(e).to_owned(), path: index.path(e), is_dir: e.is_dir, score }
+}
+
+/// Scores and places in the index, best first.
+fn best(index: &Index, query: &str, max: usize, fits: impl Fn(&str, bool) -> bool + Sync) -> Vec<(u32, usize)> {
     let terms: Vec<String> = query.to_lowercase().split_whitespace().map(str::to_owned).collect();
 
     let mut scored: Vec<(u32, usize)> = index
@@ -36,19 +46,13 @@ pub fn search_where(index: &Index, query: &str, max: usize, fits: impl Fn(&str, 
         scored.truncate(max);
     }
     scored.sort_unstable_by(by_score);
-
     scored
-        .into_iter()
-        .map(|(score, i)| {
-            let e = &index.entries[i];
-            Hit { name: index.name(e).to_owned(), path: index.path(e), is_dir: e.is_dir, score }
-        })
-        .collect()
 }
 
 /// For the search bar, with the same filters as in the file explorer except `text:`, which takes too long while typing.
-pub fn search_query(index: &Index, query: &str, max: usize, only_folders: bool) -> Vec<Hit> {
-    const MOST_READ: usize = 5000;
+/// Sizes and dates have to be read from the disk, so those searches can take seconds. `stop` ends them early.
+pub fn search_query(index: &Index, query: &str, max: usize, only_folders: bool, stop: impl Fn() -> bool) -> Vec<Hit> {
+    const AT_ONCE: usize = 1024;
     let query = Query::parse(query);
     if query.is_empty() || query.text.is_some() {
         return Vec::new();
@@ -58,7 +62,13 @@ pub fn search_query(index: &Index, query: &str, max: usize, only_folders: bool) 
         return search_where(index, &query.names, max, fits);
     }
     let on_disk = |hit: &Hit| std::fs::metadata(&hit.path).is_ok_and(|m| query.fits_disk(m.file_size(), m.last_write_time()));
-    let mut hits: Vec<Hit> = search_where(index, &query.names, MOST_READ, fits).into_par_iter().filter(on_disk).collect();
+    let mut hits = Vec::new();
+    for some in best(index, &query.names, usize::MAX, fits).chunks(AT_ONCE) {
+        if hits.len() >= max || stop() {
+            break;
+        }
+        hits.par_extend(some.par_iter().map(|&found| hit(index, found)).filter(on_disk));
+    }
     hits.truncate(max);
     hits
 }
@@ -117,6 +127,22 @@ mod tests {
         assert!(score("my-readme.md", &t("read")) > score("myreadme.md", &t("read")));
         assert!(score("myreadme.md", &t("read")) > score("r_e_a_d.txt", &t("read")));
         assert_eq!(score("hello.txt", &t("xyz")), 0);
+    }
+
+    #[test]
+    fn sizes_are_checked_for_every_file() {
+        let root = std::env::temp_dir().join(format!("sm-sizes-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let big = root.join("a file with a long name.bin");
+        std::fs::write(&big, vec![0; 2 << 20]).unwrap();
+        let path = |i: usize| root.join(format!("{i}.bin")).to_string_lossy().into_owned();
+        let mut paths: Vec<String> = (0..6000).map(path).collect();
+        paths.push(big.to_string_lossy().into_owned());
+        let index = Index::from_paths(paths.iter().map(|p| (p.as_str(), false)), 0);
+        let found = search_query(&index, "bin size:>1mb", 100, false, || false);
+        assert_eq!(found.iter().map(|h| h.path.as_str()).collect::<Vec<_>>(), [big.to_string_lossy()]);
+        assert!(search_query(&index, "bin size:>1mb", 100, false, || true).is_empty());
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

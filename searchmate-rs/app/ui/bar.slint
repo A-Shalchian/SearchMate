@@ -82,6 +82,8 @@ component ResultRow inherits Rectangle {
 export component SearchWindow inherits Window {
     in property <[ResultItem]> results;
     in property <string> status;
+    /// About the search that is typed now, shown instead of the status.
+    in property <string> note;
     in-out property <int> selected: 0;
     in-out property <string> query <=> input.text;
 
@@ -180,7 +182,7 @@ export component SearchWindow inherits Window {
 
                 Rectangle {
                     horizontal-stretch: 1;
-                    Spoken { text: root.selected >= 0 && root.selected < results.length ? results[root.selected].name : root.query != "" && results.length == 0 ? "No results" : ""; }
+                    Spoken { text: root.selected >= 0 && root.selected < results.length ? results[root.selected].name : root.query != "" && results.length == 0 && root.note == "" ? "No results" : ""; }
                     Text {
                         accessible-role: none;
                         x: 0;
@@ -206,8 +208,8 @@ export component SearchWindow inherits Window {
                     }
                 }
 
-                if root.status != "": Text {
-                    text: root.status;
+                if root.note != "" || root.status != "": Text {
+                    text: root.note != "" ? root.note : root.status;
                     font-size: 11 * Theme.px;
                     color: Theme.ink(0.35);
                     vertical-alignment: center;

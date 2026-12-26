@@ -9,6 +9,7 @@ use crate::{ResultItem, SearchWindow, Theme};
 use searchmate_core::apps::{self, AppEntry};
 use searchmate_core::config::Config;
 use searchmate_core::hotkey::Hotkey;
+use searchmate_core::query::Query;
 use slint::winit_030::{winit::event::WindowEvent, EventResult, WinitWindowAccessor};
 use slint::{Color, ComponentHandle, Model, ModelRc, SharedString, VecModel};
 use std::cell::{Cell, RefCell};
@@ -36,6 +37,8 @@ const IDLE_DELAY: Duration = Duration::from_secs(2);
 
 /// Counts up, so that a slow preview of an earlier row is thrown away.
 static PREVIEW: AtomicU64 = AtomicU64::new(0);
+/// The same for searches that read the disk.
+static SEARCH: AtomicU64 = AtomicU64::new(0);
 
 thread_local! {
     static TRAY: RefCell<Option<Tray>> = const { RefCell::new(None) };
@@ -233,6 +236,7 @@ fn listen_for_keys() {
 
 fn hide(ui: &SearchWindow) {
     let _ = ui.hide();
+    new_search(ui);
     ui.set_query(SharedString::new());
     ui.set_results(ModelRc::default());
     HITS.set(Vec::new());
@@ -364,14 +368,41 @@ fn activate(ui: &SearchWindow, i: i32, action: Action) {
     hide(ui);
 }
 
+fn new_search(ui: &SearchWindow) -> u64 {
+    ui.set_note(SharedString::new());
+    SEARCH.fetch_add(1, Relaxed) + 1
+}
+
 fn find(ui: &SearchWindow, keep_selected: bool) {
-    let (index, query) = (INDEX.with(IndexHandle::get), ui.get_query());
+    let (index, query, id) = (INDEX.with(IndexHandle::get), ui.get_query(), new_search(ui));
     if query.trim().is_empty() {
         HITS.set(Vec::new());
         show_preview(ui);
         return ui.set_results(ModelRc::new(VecModel::from(recent_items())));
     }
-    let found = search_query(&index, &query, MAX_RESULTS, CONFIG.with_borrow(|c| c.only_folders));
+    let only_folders = CONFIG.with_borrow(|c| c.only_folders);
+    if !Query::parse(&query).needs_disk() {
+        return show_found(ui, search_query(&index, &query, MAX_RESULTS, only_folders, || false), keep_selected);
+    }
+    if !keep_selected {
+        show_found(ui, Vec::new(), false);
+    }
+    ui.set_note("Looking\u{2026}".into());
+    let weak = ui.as_weak();
+    std::thread::spawn(move || {
+        let old = move || SEARCH.load(Relaxed) != id;
+        let found = search_query(&index, &query, MAX_RESULTS, only_folders, old);
+        let _ = weak.upgrade_in_event_loop(move |ui| {
+            if !old() {
+                ui.set_note(SharedString::new());
+                show_found(&ui, found, keep_selected);
+            }
+        });
+    });
+}
+
+fn show_found(ui: &SearchWindow, found: Vec<Hit>, keep_selected: bool) {
+    let query = ui.get_query();
     let files: Vec<ResultItem> = found.iter().map(to_item).collect();
     let apps = APPS.with_borrow(|apps| apps::find(apps, &query, MAX_APPS).into_iter().map(app_item).collect::<Vec<_>>());
     let (hits, items): (Vec<Hit>, Vec<ResultItem>) = apps.into_iter().chain(found.into_iter().zip(files)).unzip();
