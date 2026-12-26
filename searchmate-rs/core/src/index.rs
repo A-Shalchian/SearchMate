@@ -54,9 +54,15 @@ pub fn default_roots() -> Vec<PathBuf> {
     crate::places::folders().into_iter().map(|(_, path)| path).filter(|p| p.exists()).collect()
 }
 
-fn roots_from(config: &Config) -> Vec<PathBuf> {
-    let own: Vec<PathBuf> = config.paths.iter().filter(|p| p.exists()).cloned().collect();
-    if own.is_empty() || std::env::var_os("SEARCHMATE_ROOTS").is_some() { default_roots() } else { own }
+/// The folders to search, and the ones to watch. Those that are not there now are only watched.
+fn roots_from(config: &Config) -> (Vec<PathBuf>, Vec<PathBuf>) {
+    let own = if std::env::var_os("SEARCHMATE_ROOTS").is_some() { &[] } else { &config.paths[..] };
+    let here: Vec<PathBuf> = own.iter().filter(|p| p.exists()).cloned().collect();
+    if here.is_empty() {
+        let usual = default_roots();
+        return (usual.clone(), [&usual[..], own].concat());
+    }
+    (here, own.to_vec())
 }
 
 fn slice(text: &str, start: u32, len: u16) -> &str {
@@ -110,7 +116,7 @@ impl Index {
     /// Built once and not watched, for when no search bar is running.
     pub fn of_settings(cancel: &AtomicBool) -> Index {
         let config = config::load();
-        Self::build_without(&roots_from(&config), Filter::UserFiles, &config.excludes, cancel)
+        Self::build_without(&roots_from(&config).0, Filter::UserFiles, &config.excludes, cancel)
     }
 
     pub fn files(&self) -> usize {
@@ -297,8 +303,8 @@ impl IndexHandle {
         std::thread::spawn(move || {
             shared.building.store(true, Ordering::Relaxed);
             let config = config::load();
-            let roots = roots_from(&config);
-            watch(&shared, &roots, &config.excludes);
+            let (roots, watched) = roots_from(&config);
+            watch(&shared, &watched, &config.excludes);
             shared.outdated.store(false, Ordering::Relaxed);
             let idx = Arc::new(Index::build_without(&roots, Filter::UserFiles, &config.excludes, &AtomicBool::new(false)));
             *shared.index.write().unwrap() = idx.clone();

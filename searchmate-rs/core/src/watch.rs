@@ -1,12 +1,14 @@
 use std::path::{Path, PathBuf};
 use std::ptr::{null, null_mut};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, INVALID_HANDLE_VALUE, WAIT_OBJECT_0, WAIT_TIMEOUT};
 use windows_sys::Win32::Storage::FileSystem::{
     CreateFileW, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OVERLAPPED, FILE_LIST_DIRECTORY, FILE_NOTIFY_CHANGE_ATTRIBUTES, FILE_NOTIFY_CHANGE_DIR_NAME, FILE_NOTIFY_CHANGE_FILE_NAME,
     FILE_NOTIFY_CHANGE_LAST_WRITE, FILE_NOTIFY_CHANGE_SIZE, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE,
     FindCloseChangeNotification, FindFirstChangeNotificationW, FindNextChangeNotification, OPEN_EXISTING, ReadDirectoryChangesW,
 };
+use windows_sys::Win32::System::Diagnostics::Debug::{SEM_FAILCRITICALERRORS, SetThreadErrorMode};
 use windows_sys::Win32::System::SystemServices::MAXIMUM_WAIT_OBJECTS;
 use windows_sys::Win32::System::IO::{CancelIo, GetOverlappedResult, OVERLAPPED};
 use windows_sys::Win32::System::Threading::{
@@ -94,7 +96,36 @@ impl Drop for TreeWatch {
     }
 }
 
+/// A folder can go away and come back, such as one on a USB drive, so this keeps trying.
 unsafe fn watch_tree(root: &Path, stopped: &Event, on_names: impl Fn(&[PathBuf])) {
+    const TRY_AGAIN_MS: u32 = 3000;
+    const TOO_SHORT: Duration = Duration::from_secs(10);
+    // Some network drives can't be watched and fail each time.
+    const MOST_FAILURES: u32 = 5;
+    let (mut was_lost, mut failures) = (false, 0);
+    unsafe {
+        // Without this, an empty card reader makes Windows ask for a disk.
+        SetThreadErrorMode(SEM_FAILCRITICALERRORS, null_mut());
+        loop {
+            let started = Instant::now();
+            let Some(worked) = watch_folder(root, stopped, was_lost, &on_names) else { return };
+            failures = if crate::fileops::exists(root) && started.elapsed() < TOO_SHORT { failures + 1 } else { 0 };
+            if failures > MOST_FAILURES {
+                return;
+            }
+            if worked {
+                on_names(&[]);
+            }
+            was_lost = true;
+            if WaitForSingleObject(stopped.0, TRY_AGAIN_MS) != WAIT_TIMEOUT {
+                return;
+            }
+        }
+    }
+}
+
+/// Nothing when it was told to stop. Otherwise the folder is gone or can't be watched, and this says if it worked before.
+unsafe fn watch_folder(root: &Path, stopped: &Event, was_lost: bool, on_names: &impl Fn(&[PathBuf])) -> Option<bool> {
     const SPACE: usize = 16 << 10;
     unsafe {
         let folder = CreateFileW(
@@ -107,8 +138,9 @@ unsafe fn watch_tree(root: &Path, stopped: &Event, on_names: impl Fn(&[PathBuf])
             null_mut(),
         );
         if folder == INVALID_HANDLE_VALUE {
-            return;
+            return Some(false);
         }
+        let mut worked = false;
         let folder = Event(folder);
         let changed = Event(CreateEventW(null(), 0, 0, null()));
         let mut data = vec![0u32; SPACE / 4];
@@ -117,16 +149,20 @@ unsafe fn watch_tree(root: &Path, stopped: &Event, on_names: impl Fn(&[PathBuf])
             waiting.hEvent = changed.0;
             let names = FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_DIR_NAME;
             if ReadDirectoryChangesW(folder.0, data.as_mut_ptr() as _, SPACE as u32, 1, names, null_mut(), &mut waiting, None) == 0 {
-                return;
+                return Some(worked);
             }
+            if was_lost && !worked {
+                on_names(&[]);
+            }
+            worked = true;
             let mut len = 0;
             if WaitForMultipleObjects(2, [stopped.0, changed.0].as_ptr(), 0, INFINITE) != WAIT_OBJECT_0 + 1 {
                 CancelIo(folder.0);
                 GetOverlappedResult(folder.0, &waiting, &mut len, 1);
-                return;
+                return None;
             }
             if GetOverlappedResult(folder.0, &waiting, &mut len, 0) == 0 {
-                return;
+                return Some(worked);
             }
             let bytes = std::slice::from_raw_parts(data.as_ptr() as *const u8, len as usize);
             on_names(&changed_names(bytes).map(|name| root.join(name)).collect::<Vec<_>>());
@@ -148,7 +184,6 @@ fn changed_names(mut data: &[u8]) -> impl Iterator<Item = String> + '_ {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::Duration;
 
     #[test]
     fn every_folder_is_watched_and_a_missing_one_does_not_matter() {
@@ -166,6 +201,24 @@ mod tests {
             receive.recv_timeout(Duration::from_secs(5)).unwrap();
             while receive.recv_timeout(Duration::from_millis(700)).is_ok() {}
         }
+        drop(watch);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_tree_that_was_gone_is_watched_again() {
+        let root = std::env::temp_dir().join(format!("sm-back-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let (send, receive) = std::sync::mpsc::channel();
+        let watch = TreeWatch::new(root.clone(), move |names| drop(send.send(names.to_vec())));
+        let next = || receive.recv_timeout(Duration::from_secs(10)).unwrap();
+        std::thread::sleep(Duration::from_millis(200));
+        std::fs::remove_dir(&root).unwrap();
+        assert!(next().is_empty(), "says that it is gone");
+        std::fs::create_dir(&root).unwrap();
+        assert!(next().is_empty(), "says that it is back");
+        std::fs::write(root.join("new.txt"), "x").unwrap();
+        assert_eq!(next(), [root.join("new.txt")]);
         drop(watch);
         std::fs::remove_dir_all(root).unwrap();
     }
