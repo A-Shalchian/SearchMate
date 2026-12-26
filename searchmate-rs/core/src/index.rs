@@ -300,8 +300,8 @@ impl IndexHandle {
 
     pub fn build_in_background(&self, on_done: impl FnOnce(&Index) + Send + 'static) {
         let shared = self.0.clone();
+        shared.building.store(true, Ordering::Relaxed);
         std::thread::spawn(move || {
-            shared.building.store(true, Ordering::Relaxed);
             let config = config::load();
             let (roots, watched) = roots_from(&config);
             watch(&shared, &watched, &config.excludes);

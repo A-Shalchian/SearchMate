@@ -7,15 +7,18 @@ use crate::{search_where, single};
 use std::fs::{File, OpenOptions};
 use std::io::{self, BufReader, BufWriter, Read, Write};
 use std::os::windows::fs::OpenOptionsExt;
-use std::os::windows::io::FromRawHandle;
+use std::os::windows::io::{AsRawHandle, FromRawHandle};
 use std::ptr::{null, null_mut};
+use std::sync::Arc;
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::time::{Duration, Instant};
 use windows_sys::Win32::Foundation::{ERROR_PIPE_BUSY, ERROR_PIPE_CONNECTED, GetLastError, INVALID_HANDLE_VALUE};
 use windows_sys::Win32::Storage::FileSystem::{
     FILE_FLAG_FIRST_PIPE_INSTANCE, PIPE_ACCESS_DUPLEX, SECURITY_IDENTIFICATION, SECURITY_SQOS_PRESENT,
 };
+use windows_sys::Win32::System::IO::CancelIoEx;
 use windows_sys::Win32::System::Pipes::{
-    ConnectNamedPipe, CreateNamedPipeW, PIPE_READMODE_BYTE, PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_WAIT,
+    ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, PIPE_READMODE_BYTE, PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_WAIT,
 };
 
 const BUFFER: u32 = 64 << 10;
@@ -24,6 +27,10 @@ const MAX_PATH: usize = 128 << 10;
 const MAX_FOUND: usize = 100_000;
 const NOT_READY: u32 = u32::MAX;
 const WAIT: Duration = Duration::from_millis(500);
+/// How many programs can ask at the same time.
+const SERVERS: u32 = 4;
+/// How long the other side can take to send its question, and to read the answer.
+const PATIENCE: [Duration; 2] = [Duration::from_secs(1), Duration::from_secs(10)];
 
 fn pipe_name() -> String {
     format!("\\\\.\\pipe\\{}", single::name("searchmate-files"))
@@ -31,15 +38,17 @@ fn pipe_name() -> String {
 
 /// Answers questions from other SearchMate programs of this user until this program ends.
 /// Calls `answered` after each one.
-pub fn serve(index: IndexHandle, answered: impl Fn() + Send + 'static) {
-    let name = pipe_name();
-    std::thread::spawn(move || {
+pub fn serve(index: IndexHandle, answered: impl Fn() + Send + Sync + 'static) {
+    let answered = Arc::new(answered);
+    for i in 0..SERVERS {
+        // Only the first one makes sure that no other program already has this name.
+        let first = if i == 0 { FILE_FLAG_FIRST_PIPE_INSTANCE } else { 0 };
         let raw = unsafe {
             CreateNamedPipeW(
-                wide(&name).as_ptr(),
-                PIPE_ACCESS_DUPLEX | FILE_FLAG_FIRST_PIPE_INSTANCE,
+                wide(&pipe_name()).as_ptr(),
+                PIPE_ACCESS_DUPLEX | first,
                 PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
-                1,
+                SERVERS,
                 BUFFER,
                 BUFFER,
                 0,
@@ -49,18 +58,46 @@ pub fn serve(index: IndexHandle, answered: impl Fn() + Send + 'static) {
         if raw == INVALID_HANDLE_VALUE {
             return;
         }
-        let mut pipe = unsafe { File::from_raw_handle(raw as _) };
-        while unsafe { ConnectNamedPipe(raw, null_mut()) != 0 || GetLastError() == ERROR_PIPE_CONNECTED } {
-            // The other side can close at any time, and that is no reason to stop serving.
-            let _ = answer(&mut pipe, &index);
-            answered();
-            unsafe { windows_sys::Win32::System::Pipes::DisconnectNamedPipe(raw) };
-        }
-    });
+        let pipe = unsafe { File::from_raw_handle(raw as _) };
+        let (index, answered) = (index.clone(), answered.clone());
+        std::thread::spawn(move || serve_one(pipe, &index, &*answered));
+    }
 }
 
-fn answer(pipe: &mut File, index: &IndexHandle) -> io::Result<()> {
+fn serve_one(mut pipe: File, index: &IndexHandle, answered: &(impl Fn() + Sync)) {
+    let raw = pipe.as_raw_handle();
+    while unsafe { ConnectNamedPipe(raw, null_mut()) != 0 || GetLastError() == ERROR_PIPE_CONNECTED } {
+        let (asked, waits) = channel();
+        let watched = raw as isize;
+        std::thread::scope(|scope| {
+            scope.spawn(move || cut_off_late(watched, &waits));
+            // The other side can close at any time, and that is no reason to stop serving.
+            let _ = answer(&mut pipe, index, &asked);
+            drop(asked);
+        });
+        answered();
+        unsafe { DisconnectNamedPipe(raw) };
+    }
+}
+
+/// Ends the reads and writes of a pipe when the other side takes too long, until `waits` is closed.
+fn cut_off_late(pipe: isize, waits: &Receiver<()>) {
+    let late = match waits.recv_timeout(PATIENCE[0]) {
+        Ok(()) => waits.recv_timeout(PATIENCE[1]),
+        early => early,
+    };
+    if late != Err(RecvTimeoutError::Timeout) {
+        return;
+    }
+    // Again and again, because the thread can be between two reads.
+    while waits.recv_timeout(Duration::from_millis(20)) != Err(RecvTimeoutError::Disconnected) {
+        unsafe { CancelIoEx(pipe as _, null()) };
+    }
+}
+
+fn answer(pipe: &mut File, index: &IndexHandle, asked: &Sender<()>) -> io::Result<()> {
     let query = Query::parse(&read_text(pipe, MAX_QUERY)?);
+    let _ = asked.send(());
     if index.rebuild_in().is_some_and(|wait| wait.is_zero()) {
         index.build_in_background(|_| {});
     }

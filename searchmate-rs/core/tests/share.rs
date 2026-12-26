@@ -34,6 +34,17 @@ fn another_program_can_ask_the_index() {
             s.spawn(|| assert_eq!(share::ask("photo").unwrap().entries.len(), 1));
         }
     });
+    let pipe = format!("\\\\.\\pipe\\{}", searchmate_core::single::name("searchmate-files"));
+    let silent = || std::fs::OpenOptions::new().read(true).write(true).open(&pipe);
+    let first = (0..100).find_map(|_| silent().map_err(|_| std::thread::sleep(Duration::from_millis(10))).ok());
+    let mut stuck = vec![first.expect("a free pipe")];
+    assert_eq!(share::ask("photo").unwrap().entries.len(), 1, "one silent program does not block the others");
+    while let Ok(one) = silent() {
+        stuck.push(one);
+    }
+    std::thread::sleep(Duration::from_millis(1500));
+    assert_eq!(share::ask("photo").unwrap().entries.len(), 1, "silent programs are dropped");
+    drop(stuck);
     assert_eq!(share::ask("nothing like this").unwrap().entries.len(), 0);
     let _ = std::fs::remove_dir_all(&root);
 }
