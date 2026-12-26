@@ -2,6 +2,7 @@ use crate::pane::{Pane, Reveal};
 use crate::remote::{self, is_away};
 use crate::{App, count, on_ui_thread, with_app};
 use searchmate_core::fileops::{self, Mode, Progress, Report};
+use searchmate_core::working::Working;
 use searchmate_core::{actions, archive, bulk, clipboard, glass, metrics, shell, verbs};
 use slint::winit_030::WinitWindowAccessor;
 use slint::{ComponentHandle, Timer};
@@ -68,6 +69,7 @@ pub struct Files {
     progress: RefCell<Option<Arc<Progress>>>,
     undo: RefCell<Vec<Undo>>,
     quit_when_done: Cell<bool>,
+    working: RefCell<Option<Working>>,
 }
 
 impl App {
@@ -187,6 +189,7 @@ impl App {
         }
         let progress = Arc::new(Progress::default());
         *self.files.progress.borrow_mut() = Some(progress.clone());
+        *self.files.working.borrow_mut() = Some(Working::start());
         let owner = self.window_handle();
         self.show_progress_later();
         std::thread::spawn(move || {
@@ -200,6 +203,7 @@ impl App {
     /// Blocks the window until the job is done.
     pub fn run_now(&self, job: Job) {
         let job = job.settled();
+        let _working = Working::start();
         let report = run(&job, self.window_handle(), &Progress::default());
         self.show_result(job, report);
     }
@@ -238,10 +242,11 @@ impl App {
         self.show_result(job, report);
         let next = self.files.waiting.borrow_mut().pop_front();
         match next {
-            Some(job) => self.start(job),
+            Some(job) => return self.start(job),
             None if self.files.quit_when_done.get() => self.quit(),
             None => self.check_idle(),
         }
+        *self.files.working.borrow_mut() = None;
     }
 
     fn show_result(&self, job: Job, report: Report) {

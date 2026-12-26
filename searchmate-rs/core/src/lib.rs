@@ -42,6 +42,7 @@ pub mod verbs;
 pub mod watch;
 pub mod win_e;
 pub mod winmenu;
+pub mod working;
 
 pub const NAME: &str = "SearchMate";
 

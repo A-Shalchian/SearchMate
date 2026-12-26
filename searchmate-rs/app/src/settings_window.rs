@@ -221,7 +221,8 @@ fn update_clicked() {
     if let Some(new) = found {
         with_window(|ui| ui.set_update_text("Downloading…".into()));
         std::thread::spawn(move || {
-            let done = update::install(&new);
+            let waiting = || drop(slint::invoke_from_event_loop(|| with_window(|ui| ui.set_update_text("Waiting until files are done copying…".into()))));
+            let done = update::install(&new, waiting);
             let _ = slint::invoke_from_event_loop(move || match done {
                 Ok(()) => drop(slint::quit_event_loop()),
                 Err(e) => say(format!("Update failed. {e}"), "Try again"),

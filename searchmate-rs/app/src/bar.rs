@@ -85,7 +85,8 @@ fn update_clicked() {
     };
     update_text("Downloading update…", false);
     std::thread::spawn(move || {
-        let done = update::install(&new);
+        let waiting = || drop(slint::invoke_from_event_loop(|| update_text("The update waits for file work to finish", false)));
+        let done = update::install(&new, waiting);
         let _ = slint::invoke_from_event_loop(move || match done {
             Ok(()) => drop(slint::quit_event_loop()),
             Err(e) => update_text(&format!("Update failed: {e}"), true),

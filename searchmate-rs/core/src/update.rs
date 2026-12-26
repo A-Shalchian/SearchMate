@@ -28,7 +28,8 @@ pub fn check() -> io::Result<Option<Update>> {
 }
 
 /// Downloads the installer, checks it, and starts it. The installer replaces this program, so quit right after.
-pub fn install(update: &Update) -> io::Result<()> {
+/// It also closes every explorer window, so it waits for their file work. `on_wait` is called when it has to.
+pub fn install(update: &Update, on_wait: impl FnOnce()) -> io::Result<()> {
     let data = get(&format!("{LATEST}{}", update.file))?;
     if base64(&sha512(&data)) != update.sha512 {
         return Err(io::Error::other("The download is damaged. Try again later."));
@@ -37,6 +38,7 @@ pub fn install(update: &Update) -> io::Result<()> {
     std::fs::create_dir_all(&dir)?;
     let file: PathBuf = dir.join(&update.file);
     std::fs::write(&file, data)?;
+    crate::working::wait_for_all(on_wait);
     Command::new(file).args(["--updated", "/S", "--force-run"]).spawn().map(drop)
 }
 
