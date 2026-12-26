@@ -135,7 +135,7 @@ export component SearchWindow inherits Window {
                 root.dismiss();
                 return accept;
             }
-            if (event.text == "p" && event.modifiers.control) {
+            if (event.text.to-lowercase() == "p" && event.modifiers.control) {
                 root.toggle-preview();
                 return accept;
             }
@@ -155,7 +155,7 @@ export component SearchWindow inherits Window {
                 root.activate(root.selected, event.modifiers.control, event.modifiers.shift, event.modifiers.alt);
                 return accept;
             }
-            if (event.text == "c" && event.modifiers.control && event.modifiers.shift && results.length > 0) {
+            if (event.text.to-lowercase() == "c" && event.modifiers.control && event.modifiers.shift && results.length > 0) {
                 root.copy-path(root.selected);
                 return accept;
             }
