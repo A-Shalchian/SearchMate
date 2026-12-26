@@ -305,6 +305,7 @@ impl App {
             n if some > 0 => format!("{} and {} from other folders", count(n, "item"), count(some, "file")),
             n => count(n, "item"),
         };
+        let complete = report.failed.is_empty() && !report.cancelled;
         let pairs = report.finished.clone();
         let made: Vec<PathBuf> = pairs.iter().map(|p| p.1.clone()).chain(report.parts.tops.iter().cloned()).collect();
         let (said, undo) = match &job {
@@ -315,7 +316,8 @@ impl App {
             Job::Zip(_) => (made.first().map(|p| format!("Made {}", name_of(p))).unwrap_or_default(), Some(Undo::Create(made.clone()))),
             Job::Unzip { here: true, .. } => (format!("Extracted {done} here"), Some(Undo::Create(made.clone()))),
             Job::Unzip { .. } => {
-                (made.first().map(|p| format!("Extracted everything into the folder {}", name_of(p))).unwrap_or_default(), Some(Undo::Create(made.clone())))
+                let what = if complete { "Extracted everything" } else { "Extracted only a part" };
+                (made.first().map(|p| format!("{what} into the folder {}", name_of(p))).unwrap_or_default(), Some(Undo::Create(made.clone())))
             }
             Job::MoveBack(..) => (format!("Moved {done} back"), None),
             Job::Fetch(_) => {
@@ -339,7 +341,6 @@ impl App {
         if let Some(undo) = undo.filter(|_| !made.is_empty() && !made.iter().any(|p| is_away(p))) {
             self.remember(undo);
         }
-        let complete = report.failed.is_empty() && !report.cancelled;
         if let Job::Paste { sources, .. } = &job {
             self.settle_cut(sources, complete && !report.used_windows);
         }
