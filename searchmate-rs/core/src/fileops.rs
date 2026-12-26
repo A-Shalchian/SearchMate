@@ -3,7 +3,7 @@ use std::collections::HashSet;
 use std::ffi::{OsStr, OsString, c_void};
 use std::fs;
 use std::io;
-use std::os::windows::ffi::OsStrExt;
+use std::os::windows::ffi::{OsStrExt, OsStringExt};
 use std::os::windows::fs::MetadataExt;
 use std::path::{Component, Path, PathBuf, Prefix};
 use std::ptr::{null, null_mut};
@@ -20,7 +20,7 @@ use windows::core::{HRESULT, HSTRING, PCWSTR, Ref, implement};
 use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, INVALID_HANDLE_VALUE};
 use windows_sys::Win32::Storage::FileSystem::{
     COPY_FILE_FAIL_IF_EXISTS, CopyFileExW, CreateDirectoryExW, CreateFileW, FILE_SHARE_READ, FILE_SHARE_WRITE,
-    GetDiskFreeSpaceExW, MoveFileExW, OPEN_EXISTING,
+    FindClose, FindFirstFileW, WIN32_FIND_DATAW, GetDiskFreeSpaceExW, MoveFileExW, OPEN_EXISTING,
 };
 use windows_sys::Win32::System::IO::DeviceIoControl;
 use windows_sys::Win32::System::Ioctl::{
@@ -127,12 +127,63 @@ fn free_copy_name(target: &Path, is_dir: bool) -> PathBuf {
         .expect("the counter never runs out")
 }
 
+fn same_place(a: &Path, b: &Path) -> bool {
+    let key = |p: &Path| p.components().map(|c| c.as_os_str().to_string_lossy().to_lowercase()).collect::<Vec<_>>();
+    key(a) == key(b)
+}
+
+/// The path as Windows lists it, with backslashes and the letter case of the real names.
+pub fn exact(path: &Path) -> PathBuf {
+    let path = if path.is_absolute() { path.to_path_buf() } else { std::path::absolute(path).unwrap_or(path.to_path_buf()) };
+    let mut out = PathBuf::new();
+    for part in path.components() {
+        match part {
+            Component::Prefix(prefix) => match prefix.kind() {
+                Prefix::Disk(letter) => out.push(format!("{}:", letter.to_ascii_uppercase() as char)),
+                Prefix::UNC(server, share) => {
+                    let mut start = OsString::from("\\\\");
+                    start.push(server);
+                    start.push("\\");
+                    start.push(share);
+                    out.push(start);
+                }
+                _ => return path,
+            },
+            Component::RootDir => out.push("\\"),
+            Component::CurDir => {}
+            Component::ParentDir => drop(out.pop()),
+            Component::Normal(name) => {
+                let listed = listed_name(&out.join(name));
+                out.push(listed.as_deref().unwrap_or(name));
+            }
+        }
+    }
+    out
+}
+
+fn listed_name(path: &Path) -> Option<OsString> {
+    // These would look for any file that fits.
+    if path.as_os_str().to_string_lossy().contains(['*', '?']) {
+        return None;
+    }
+    unsafe {
+        let mut found: WIN32_FIND_DATAW = std::mem::zeroed();
+        let search = FindFirstFileW(wide_path(path).as_ptr(), &mut found);
+        if search == INVALID_HANDLE_VALUE {
+            return None;
+        }
+        FindClose(search);
+        let len = found.cFileName.iter().position(|&c| c == 0)?;
+        Some(OsString::from_wide(&found.cFileName[..len]))
+    }
+}
+
 pub fn plan(sources: &[PathBuf], dest: &Path, mode: Mode) -> Vec<Pair> {
     sources
         .iter()
         .filter_map(|source| {
             let target = dest.join(source.file_name()?);
-            if source.parent() != Some(dest) {
+            if !source.parent().is_some_and(|folder| same_place(folder, dest)) {
                 return Some((source.clone(), target));
             }
             (mode == Mode::Copy).then(|| (source.clone(), free_copy_name(&target, real(source).is_dir())))
@@ -702,6 +753,25 @@ fn first_free(dir: &Path, stem: &str, ext: &str, create: impl Fn(&Path) -> io::R
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_typed_path_becomes_the_real_one() {
+        let root = std::env::temp_dir().join(format!("sm-Exact-{}", std::process::id()));
+        let folder = root.join("Some Folder");
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join("Note.txt"), "x").unwrap();
+        let root = exact(&root);
+        let typed = root.to_string_lossy().to_lowercase().replace('\\', "/") + "/some folder/../SOME folder/";
+        assert_eq!(exact(Path::new(&typed)), root.join("Some Folder"));
+        assert_eq!(exact(&root.join("New* one")), root.join("New* one"));
+        assert_eq!(exact(Path::new("//pc/share/x")), Path::new("\\\\pc\\share\\x"));
+        assert_eq!(exact(Path::new("c:/")), Path::new("C:\\"));
+
+        let same = PathBuf::from(folder.to_string_lossy().to_lowercase());
+        let report = paste(&[folder.join("Note.txt")], &same, Mode::Copy, 0, &Progress::default());
+        assert!(report.failed.is_empty() && folder.join("Note - Copy.txt").exists(), "{report:?}");
+        fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn a_name_that_ends_in_a_dot_or_a_space_is_its_own_file() {

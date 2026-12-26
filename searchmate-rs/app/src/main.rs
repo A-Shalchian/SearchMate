@@ -27,7 +27,7 @@ mod tab;
 
 use pane::{Pane, Reveal, Step};
 use drives::Scope;
-use searchmate_core::fileops::Mode;
+use searchmate_core::fileops::{self, Mode};
 use searchmate_core::inbox::{self, Ask, Inbox, Start};
 use searchmate_core::{actions, inside, dragdrop, drive, glass, icon::Rgba, idle, menus, metrics, places, recycle_bin, shell, system, verbs, winmenu};
 use settings::Settings;
@@ -979,7 +979,7 @@ fn pick_renderer() -> Result<(), slint::PlatformError> {
 
 fn explorer(args: &[String]) -> Result<(), slint::PlatformError> {
     let own_window = args.first().is_some_and(|a| a == NEW_WINDOW);
-    let asked = args.get(own_window as usize).map(|a| system::path_from_arg(a)).filter(|p| p.exists() || places::is_bin(p));
+    let asked = args.get(own_window as usize).map(|a| system::path_from_arg(a)).map(|p| if p.exists() { fileops::exact(&p) } else { p }).filter(|p| p.exists() || places::is_bin(p));
     let inbox = match own_window {
         true => Start::Alone,
         false => inbox::start(inbox::EXPLORER, &Ask::from_path(asked.as_deref()), |ask| {

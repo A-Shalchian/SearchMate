@@ -11,7 +11,7 @@ use searchmate_core::watch::Watch;
 use searchmate_core::query::Query;
 use searchmate_core::tags::Tags;
 use searchmate_core::places::{BIN, BIN_NAME, is_bin};
-use searchmate_core::{Index, actions, metrics, recycle_bin, shell, sizes, unpack, verbs};
+use searchmate_core::{Index, actions, fileops, metrics, recycle_bin, shell, sizes, unpack, verbs};
 use slint::{ComponentHandle, ModelRc, Timer, VecModel};
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
@@ -812,7 +812,7 @@ impl Pane {
             return;
         }
         std::thread::spawn(move || {
-            let path = PathBuf::from(text);
+            let path = fileops::exact(Path::new(&text));
             let file_name = path.is_file().then(|| tab::title(&path));
             on_ui_thread(move |app| {
                 let pane = &app.panes[side];
