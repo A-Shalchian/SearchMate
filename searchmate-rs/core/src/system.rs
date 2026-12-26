@@ -1,3 +1,4 @@
+use crate::config;
 use crate::inbox::{self, Ask};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -14,6 +15,8 @@ const NAME: &str = "SearchMate";
 const CLASSES: &str = "Software\\Classes";
 /// The command Windows runs for Win+E. New Windows 11 versions skip it, see `win_e`.
 const WIN_E: &str = "CLSID\\{52205fd8-5dfb-447d-801a-d0b52f2e83e1}";
+/// The setting behind `Config::startup_for_explorer`.
+const FOR_EXPLORER: &str = "startupForExplorer";
 const VERB: &str = "SearchMate";
 const BEFORE: &str = "BeforeSearchMate";
 
@@ -25,7 +28,15 @@ pub fn starts_with_windows() -> bool {
     CURRENT_USER.open(RUN).and_then(|k| k.get_string(NAME)).is_ok()
 }
 
+/// What the user picks here also stays when the main explorer is turned off.
 pub fn start_with_windows(exe: &Path, on: bool) -> io::Result<()> {
+    if config::load().startup_for_explorer {
+        config::set(FOR_EXPLORER, false.into())?;
+    }
+    set_startup(exe, on)
+}
+
+fn set_startup(exe: &Path, on: bool) -> io::Result<()> {
     text((|| {
         let key = CURRENT_USER.create(RUN)?;
         if on {
@@ -54,11 +65,18 @@ pub fn set_main_explorer(exe: &Path, on: bool) -> io::Result<()> {
 }
 
 /// Win+E needs the search app running on new Windows versions, so turning this on also starts it with Windows.
+/// Turning it off undoes that.
 pub fn use_as_main_explorer(on: bool) -> io::Result<()> {
     let exe = program().ok_or_else(|| io::Error::other(MISSING))?;
     set_main_explorer(&exe, on)?;
+    if !on && config::load().startup_for_explorer {
+        start_with_windows(&exe, false)?;
+    }
     if on {
-        start_with_windows(&exe, true)?;
+        if !starts_with_windows() {
+            config::set(FOR_EXPLORER, true.into())?;
+        }
+        set_startup(&exe, true)?;
         std::process::Command::new(exe).arg("--hidden").spawn()?;
     }
     Ok(())

@@ -47,6 +47,8 @@ pub struct Config {
     pub recent: Vec<String>,
     /// The newest version the user was already told about.
     pub update_shown: String,
+    /// Starting with Windows was only turned on because the main file explorer needs it.
+    pub startup_for_explorer: bool,
 }
 
 impl Default for Config {
@@ -157,6 +159,7 @@ fn parse(text: &str) -> Config {
             _ => Glass::All,
         },
         color: COLORS.iter().position(|c| all["color"].as_str() == Some(c)).unwrap_or(0),
+        startup_for_explorer: all["startupForExplorer"].as_bool().unwrap_or(false),
         only_folders: all["onlyFolders"].as_bool().unwrap_or(false),
         remember: all["rememberSearches"].as_bool().unwrap_or(true),
         preview: all["preview"].as_bool().unwrap_or(false),
