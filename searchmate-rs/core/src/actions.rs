@@ -7,6 +7,7 @@ use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 use windows::core::HSTRING;
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+const CREATE_NEW_CONSOLE: u32 = 0x10;
 
 pub fn open(path: &str) {
     if path.starts_with(crate::apps::FOLDER) {
@@ -55,7 +56,9 @@ pub fn open_terminal(path: &str) {
     let dir = if p.is_dir() { p } else { p.parent().unwrap_or(p) };
     let wt = Command::new("wt").arg("-d").arg(dir).spawn();
     if wt.is_err() {
-        let _ = Command::new("cmd").args(["/C", "start", "cmd"]).current_dir(dir).creation_flags(CREATE_NO_WINDOW).spawn();
+        // The full path, so that a file called cmd in that folder is never run.
+        let system = std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into());
+        let _ = Command::new(Path::new(&system).join("System32\\cmd.exe")).current_dir(dir).creation_flags(CREATE_NEW_CONSOLE).spawn();
     }
 }
 
