@@ -163,10 +163,7 @@ pub fn transfer(pairs: Vec<Pair>, mode: Mode, owner: isize, progress: &Progress)
     }
     if !theirs.is_empty() && !progress.cancelled() {
         report.used_windows = true;
-        match ask_windows(&theirs, mode, owner) {
-            Ok(aborted) => report.cancelled |= aborted,
-            Err(e) => report.failed.push((theirs[0].0.clone(), e.message())),
-        }
+        ask_windows(&theirs, mode, owner, &mut report);
     }
     report.cancelled |= progress.cancelled();
     report
@@ -472,19 +469,33 @@ fn shell_item(path: &Path) -> windows::core::Result<IShellItem> {
     unsafe { SHCreateItemFromParsingName(&HSTRING::from(path), None) }
 }
 
-fn ask_windows(pairs: &[Pair], mode: Mode, owner: isize) -> windows::core::Result<bool> {
-    let op = operation(owner, FOF_ALLOWUNDO | FOF_NOCONFIRMMKDIR | FOF_NO_CONNECTED_ELEMENTS)?;
-    unsafe {
-        for (from, to) in pairs {
-            let (Some(folder), Some(name)) = (to.parent(), to.file_name()) else { continue };
+fn ask_windows(pairs: &[Pair], mode: Mode, owner: isize, report: &mut Report) {
+    let result = operation(owner, FOF_ALLOWUNDO | FOF_NOCONFIRMMKDIR | FOF_NO_CONNECTED_ELEMENTS).and_then(|op| {
+        let add = |(from, to): &Pair| {
+            let (Some(folder), Some(name)) = (to.parent(), to.file_name()) else { return Ok(()) };
             let (item, folder, name) = (shell_item(from)?, shell_item(folder)?, HSTRING::from(name));
             match mode {
-                Mode::Copy => op.CopyItem(&item, &folder, &name, None)?,
-                Mode::Move => op.MoveItem(&item, &folder, &name, None)?,
+                Mode::Copy => unsafe { op.CopyItem(&item, &folder, &name, None) },
+                Mode::Move => unsafe { op.MoveItem(&item, &folder, &name, None) },
             }
-        }
-        run(&op)
+        };
+        run_each(&op, pairs, |pair| &pair.0, add, report)
+    });
+    if let Err(e) = result {
+        report.failed.push((pairs[0].0.clone(), e.message()));
     }
+}
+
+/// Items that can't be added, such as ones that are gone, are reported and don't hold up the others.
+fn run_each<T>(
+    op: &IFileOperation, items: &[T], path: fn(&T) -> &PathBuf, add: impl Fn(&T) -> windows::core::Result<()>, report: &mut Report,
+) -> windows::core::Result<()> {
+    let before = report.failed.len();
+    report.failed.extend(items.iter().filter_map(|item| Some((path(item).clone(), add(item).err()?.message()))));
+    if report.failed.len() - before < items.len() {
+        report.cancelled |= unsafe { run(op) }?;
+    }
+    Ok(())
 }
 
 unsafe fn run(op: &IFileOperation) -> windows::core::Result<bool> {
@@ -607,24 +618,23 @@ pub fn restore(pairs: &[Pair]) -> Report {
 
 /// Sends items to the Recycle Bin and reports where each one is now. On drives without one, Windows asks before deleting for good.
 pub fn recycle(paths: &[PathBuf], owner: isize) -> Report {
+    delete(paths, FOF_ALLOWUNDO | FOFX_RECYCLEONDELETE | FOF_WANTNUKEWARNING | FOF_NOCONFIRMATION | FOF_NO_CONNECTED_ELEMENTS, owner)
+}
+
+fn delete(paths: &[PathBuf], flags: FILEOPERATION_FLAGS, owner: isize) -> Report {
     let mut report = Report::default();
-    let flags =
-        FOF_ALLOWUNDO | FOFX_RECYCLEONDELETE | FOF_WANTNUKEWARNING | FOF_NOCONFIRMATION | FOF_NO_CONNECTED_ELEMENTS;
     let places: Arc<Mutex<Vec<Pair>>> = Arc::default();
-    let result = operation(owner, flags).and_then(|op| unsafe {
-        op.Advise(&IFileOperationProgressSink::from(Bin(places.clone())))?;
-        for path in paths {
-            op.DeleteItem(&shell_item(path)?, None)?;
-        }
-        run(&op)
+    let result = operation(owner, flags).and_then(|op| {
+        unsafe { op.Advise(&IFileOperationProgressSink::from(Bin(places.clone()))) }?;
+        run_each(&op, paths, |path| path, |path| unsafe { op.DeleteItem(&shell_item(path)?, None) }, &mut report)
     });
-    match result {
-        Ok(aborted) => report.cancelled = aborted,
-        Err(e) => report.failed.push((paths[0].clone(), e.message())),
+    if let Err(e) = result {
+        report.failed.push((paths[0].clone(), e.message()));
     }
     let places = places.lock().unwrap();
     let bin_place = |p: &PathBuf| places.iter().find(|(from, _)| from == p).map(|(_, to)| to.clone()).unwrap_or_default();
-    report.finished = paths.iter().filter(|p| !exists(p)).map(|p| (p.clone(), bin_place(p))).collect();
+    let failed: HashSet<&PathBuf> = report.failed.iter().map(|(path, _)| path).collect();
+    report.finished = paths.iter().filter(|p| !failed.contains(p) && !exists(p)).map(|p| (p.clone(), bin_place(p))).collect();
     report
 }
 
@@ -664,4 +674,32 @@ fn first_free(dir: &Path, stem: &str, ext: &str, create: impl Fn(&Path) -> io::R
         }
     }
     unreachable!()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_missing_item_does_not_hold_up_the_others() {
+        let root = std::env::temp_dir().join(format!("sm-missing-{}", std::process::id()));
+        fs::create_dir_all(&root).unwrap();
+        let (gone, good, copy) = (root.join("gone.txt"), root.join("good.txt"), root.join("copy.txt"));
+        fs::write(&good, "good").unwrap();
+
+        let mut report = Report::default();
+        ask_windows(&[(gone.clone(), root.join("x")), (good.clone(), copy.clone())], Mode::Copy, 0, &mut report);
+        assert!(copy.exists() && !report.cancelled);
+        assert_eq!(report.failed.iter().map(|f| &f.0).collect::<Vec<_>>(), [&gone]);
+
+        // Without the Recycle Bin, so the test leaves nothing in the real one.
+        let report = delete(&[gone.clone(), good.clone()], FOF_NOCONFIRMATION, 0);
+        assert!(!good.exists());
+        assert_eq!(report.finished, [(good, PathBuf::new())]);
+        assert_eq!(report.failed.iter().map(|f| &f.0).collect::<Vec<_>>(), [&gone]);
+
+        let report = recycle(&[gone.clone()], 0);
+        assert!(report.finished.is_empty() && report.failed.len() == 1 && !report.cancelled);
+        fs::remove_dir_all(root).unwrap();
+    }
 }
