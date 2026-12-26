@@ -126,7 +126,10 @@ mod tests {
             assert!(started.elapsed().as_secs() < 10, "the script did not write next to itself");
             std::thread::sleep(std::time::Duration::from_millis(50));
         }
-        std::thread::sleep(std::time::Duration::from_millis(300));
-        std::fs::remove_dir_all(root).unwrap();
+        // The script keeps its folder in use until it has ended.
+        while std::fs::remove_dir_all(&root).is_err() {
+            assert!(started.elapsed().as_secs() < 10, "the script did not end");
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
     }
 }
