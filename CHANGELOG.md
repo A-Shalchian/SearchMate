@@ -43,6 +43,7 @@ SearchMate is rewritten in Rust, and it now comes with its own file explorer.
 - The folders on the left are in groups: pinned, folders, recent, drives and phones. Click a group name to fold it.
 - Recent lists the last files and folders you opened.
 - The Recycle Bin is pinned on the left. Drop files on it to delete them.
+- The Recycle Bin opens inside the explorer. It shows where each file was and when you deleted it. You can restore files or empty the bin there.
 - Right-click a folder on the left and pick "Change folder" to make it open another place.
 - The right-click menu has bigger rows with icons.
 - Rest the mouse on a button to see its name.
@@ -50,7 +51,7 @@ SearchMate is rewritten in Rust, and it now comes with its own file explorer.
 - Search in this folder, in the whole drive, or in the same files as the search window.
 - Screen readers read out files, buttons and settings.
 - You can make it the main one. Win+E and folders from other apps then open in it. You can switch back at any time. SearchMate then starts with Windows, because new Windows 11 versions need it running for Win+E.
-- When it is the main one, folders that open in Windows File Explorer open here instead. The Recycle Bin and Control Panel stay in Windows.
+- When it is the main one, folders that open in Windows File Explorer open here instead. Control Panel stays in Windows.
 
 ![The file explorer](assets/changelog/home.png)
 
