@@ -79,7 +79,8 @@ pub fn read_text(file: &Path) -> std::io::Result<Option<String>> {
         }
     };
     match String::from_utf8(data) {
-        Ok(text) => Ok(Some(text)),
+        // Some editors put an invisible mark at the start of the file.
+        Ok(text) => Ok(Some(text.trim_start_matches('\u{feff}').to_owned())),
         Err(e) => {
             std::fs::copy(file, damaged(file))?;
             Ok(Some(String::from_utf8_lossy(e.as_bytes()).into_owned()))
@@ -203,6 +204,9 @@ mod tests {
         set_in(&dir, "color", json!("rose")).unwrap();
         assert_eq!(std::fs::read(&backup).unwrap(), old);
         assert_eq!(read_text(&dir.join("none")).unwrap(), None);
+
+        std::fs::write(&file, "\u{feff}{\"theme\":\"light\"}").unwrap();
+        assert_eq!(parse(&read_text(&file).unwrap().unwrap()).theme, Theme::Light);
         std::fs::remove_dir_all(dir).unwrap();
     }
 }
