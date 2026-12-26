@@ -57,9 +57,22 @@ pub fn folders() -> Vec<PathBuf> {
 }
 
 pub fn list() -> io::Result<Vec<Deleted>> {
+    list_in(&folders())
+}
+
+/// A drive that can't be read does not hide what is on the others.
+fn list_in(folders: &[PathBuf]) -> io::Result<Vec<Deleted>> {
     let mut found = Vec::new();
-    for folder in folders() {
-        for entry in folder.read_dir()?.flatten() {
+    let mut unreadable = None;
+    for folder in folders {
+        let entries = match folder.read_dir() {
+            Ok(entries) => entries,
+            Err(e) => {
+                unreadable = Some(e);
+                continue;
+            }
+        };
+        for entry in entries.flatten() {
             let name = entry.file_name().to_string_lossy().into_owned();
             let Some(rest) = name.strip_prefix("$I") else { continue };
             let now = entry.path().with_file_name(format!("$R{rest}"));
@@ -68,7 +81,10 @@ pub fn list() -> io::Result<Vec<Deleted>> {
             found.push(Deleted { home, now, is_dir: meta.file_attributes() & DIRECTORY != 0, size, modified: meta.last_write_time(), deleted });
         }
     }
-    Ok(found)
+    match unreadable {
+        Some(e) if found.is_empty() => Err(e),
+        _ => Ok(found),
+    }
 }
 
 /// The old place, the size and the time of deletion.
@@ -103,6 +119,21 @@ mod tests {
         }
         assert_eq!(parse(&[head(2), 3u32.to_le_bytes().to_vec(), path("a.x")].concat()), None, "no full path");
         assert_eq!(parse(b"short"), None);
+    }
+
+    #[test]
+    fn an_unreadable_drive_does_not_hide_the_others() {
+        let root = std::env::temp_dir().join(format!("sm-bins-{}", std::process::id()));
+        let (gone, good) = (root.join("gone"), root.join("good"));
+        std::fs::create_dir_all(&good).unwrap();
+        let home = "C:\\a\\b.txt".encode_utf16().chain([0]).flat_map(u16::to_le_bytes);
+        let note: Vec<u8> = [1u64, 5, 77].iter().flat_map(|n| n.to_le_bytes()).chain(home).collect();
+        std::fs::write(good.join("$IX.txt"), note).unwrap();
+        std::fs::write(good.join("$RX.txt"), "hello").unwrap();
+        assert_eq!(list_in(&[gone.clone(), good]).unwrap().len(), 1);
+        assert!(list_in(&[gone]).is_err());
+        assert!(list_in(&[]).unwrap().is_empty());
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

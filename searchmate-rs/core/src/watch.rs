@@ -7,6 +7,7 @@ use windows_sys::Win32::Storage::FileSystem::{
     FILE_NOTIFY_CHANGE_LAST_WRITE, FILE_NOTIFY_CHANGE_SIZE, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE,
     FindCloseChangeNotification, FindFirstChangeNotificationW, FindNextChangeNotification, OPEN_EXISTING, ReadDirectoryChangesW,
 };
+use windows_sys::Win32::System::SystemServices::MAXIMUM_WAIT_OBJECTS;
 use windows_sys::Win32::System::IO::{CancelIo, GetOverlappedResult, OVERLAPPED};
 use windows_sys::Win32::System::Threading::{
     CreateEventW, INFINITE, SetEvent, WaitForMultipleObjects, WaitForSingleObject,
@@ -26,30 +27,43 @@ impl Drop for Event {
     }
 }
 
-/// Reports changes directly inside one folder until it is dropped. The thread sleeps in between.
+/// Reports changes directly inside some folders until it is dropped. The thread sleeps in between.
 pub struct Watch(Arc<Event>);
 
 impl Watch {
     pub fn new(dir: &Path, on_change: impl Fn() + Send + 'static) -> Watch {
+        let dir = dir.to_path_buf();
+        Watch::all(move || vec![dir], on_change)
+    }
+
+    /// `find` runs on the thread of the watch, because asking for drives can take seconds.
+    pub fn all(find: impl FnOnce() -> Vec<PathBuf> + Send + 'static, on_change: impl Fn() + Send + 'static) -> Watch {
         let stop = Arc::new(Event(unsafe { CreateEventW(null(), 1, 0, null()) }));
-        let (dir, stopped) = (crate::fileops::wide_path(dir), stop.clone());
+        let stopped = stop.clone();
         std::thread::spawn(move || unsafe {
             let what = FILE_NOTIFY_CHANGE_FILE_NAME
                 | FILE_NOTIFY_CHANGE_DIR_NAME
                 | FILE_NOTIFY_CHANGE_SIZE
                 | FILE_NOTIFY_CHANGE_LAST_WRITE
                 | FILE_NOTIFY_CHANGE_ATTRIBUTES;
-            let changes = FindFirstChangeNotificationW(dir.as_ptr(), 0, what);
-            if changes == INVALID_HANDLE_VALUE {
-                return;
-            }
-            while WaitForMultipleObjects(2, [stopped.0, changes].as_ptr(), 0, INFINITE) == WAIT_OBJECT_0 + 1 {
-                if WaitForSingleObject(stopped.0, SETTLE_MS) != WAIT_TIMEOUT || FindNextChangeNotification(changes) == 0 {
+            let mut handles = vec![stopped.0];
+            let all = find().into_iter().map(|dir| FindFirstChangeNotificationW(crate::fileops::wide_path(&dir).as_ptr(), 0, what));
+            handles.extend(all.filter(|&changes| changes != INVALID_HANDLE_VALUE).take(MAXIMUM_WAIT_OBJECTS as usize - 1));
+            while handles.len() > 1 {
+                let woken = WaitForMultipleObjects(handles.len() as u32, handles.as_ptr(), 0, INFINITE).wrapping_sub(WAIT_OBJECT_0) as usize;
+                if woken == 0 || woken >= handles.len() || WaitForSingleObject(stopped.0, SETTLE_MS) != WAIT_TIMEOUT {
                     break;
+                }
+                if FindNextChangeNotification(handles[woken]) == 0 {
+                    // The drive is gone. The others still count.
+                    FindCloseChangeNotification(handles.remove(woken));
+                    continue;
                 }
                 on_change();
             }
-            FindCloseChangeNotification(changes);
+            for changes in handles.drain(1..) {
+                FindCloseChangeNotification(changes);
+            }
         });
         Watch(stop)
     }
@@ -135,6 +149,26 @@ fn changed_names(mut data: &[u8]) -> impl Iterator<Item = String> + '_ {
 mod tests {
     use super::*;
     use std::time::Duration;
+
+    #[test]
+    fn every_folder_is_watched_and_a_missing_one_does_not_matter() {
+        let root = std::env::temp_dir().join(format!("sm-all-{}", std::process::id()));
+        let folders = ["missing", "one", "two"].map(|n| root.join(n));
+        folders[1..].iter().for_each(|f| std::fs::create_dir_all(f).unwrap());
+        let (send, receive) = std::sync::mpsc::channel();
+        let find = folders.to_vec();
+        let watch = Watch::all(move || find, move || {
+            let _ = send.send(());
+        });
+        std::thread::sleep(Duration::from_millis(200));
+        for folder in &folders[1..] {
+            std::fs::write(folder.join("new.txt"), "x").unwrap();
+            receive.recv_timeout(Duration::from_secs(5)).unwrap();
+            while receive.recv_timeout(Duration::from_millis(700)).is_ok() {}
+        }
+        drop(watch);
+        std::fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn a_tree_reports_names_deep_inside_until_it_is_dropped() {

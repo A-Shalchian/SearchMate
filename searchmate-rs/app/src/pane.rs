@@ -260,11 +260,11 @@ impl Pane {
             self.note("Connecting\u{2026}");
         } else if self.watch.borrow().as_ref().is_none_or(|(watched, _)| *watched != path) {
             let changed = path.clone();
-            let watched = if is_bin(&path) { recycle_bin::folders().into_iter().next().unwrap_or_default() } else { path.clone() };
-            let watch = Watch::new(&watched, move || {
+            let on_change = move || {
                 let changed = changed.clone();
                 on_ui_thread(move |app| app.panes[side].disk_changed(&changed));
-            });
+            };
+            let watch = if is_bin(&path) { Watch::all(recycle_bin::folders, on_change) } else { Watch::new(&path, on_change) };
             *self.watch.borrow_mut() = Some((path.clone(), watch));
         }
         let (by, ascending) = self.sort();
