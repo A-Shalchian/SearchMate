@@ -1,5 +1,5 @@
 use crate::unpack;
-use crate::fileops::{Progress, Report, check_name, exists, free_space};
+use crate::fileops::{Progress, Report, check_name, exists, free_space, real};
 use rayon::prelude::*;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufReader, BufWriter, Cursor, Read, Seek, Write};
@@ -71,7 +71,7 @@ fn write_zip(sources: &[PathBuf], target: &Path, progress: &Progress, report: &m
         .filter_map(|s| Some((s.clone(), s.file_name()?.to_string_lossy().into_owned())))
         .collect();
     while let Some((path, name)) = queue.pop() {
-        let meta = match fs::symlink_metadata(&path) {
+        let meta = match fs::symlink_metadata(real(&path)) {
             Ok(meta) if !meta.is_symlink() => meta,
             Ok(_) => {
                 report.failed.push((path, "Links are left out of zip files".into()));
@@ -86,9 +86,9 @@ fn write_zip(sources: &[PathBuf], target: &Path, progress: &Progress, report: &m
             files.push(Source { path, name, size: meta.file_size(), modified: meta.last_write_time() });
             continue;
         }
-        match fs::read_dir(&path) {
+        match fs::read_dir(real(&path)) {
             Ok(entries) => {
-                queue.extend(entries.flatten().map(|e| (e.path(), format!("{name}/{}", e.file_name().to_string_lossy()))));
+                queue.extend(entries.flatten().map(|e| (path.join(e.file_name()), format!("{name}/{}", e.file_name().to_string_lossy()))));
                 dirs.push(name);
             }
             Err(e) => report.failed.push((path, e.to_string())),
@@ -110,17 +110,30 @@ fn write_zip(sources: &[PathBuf], target: &Path, progress: &Progress, report: &m
             let mut size = 0;
             let batch = rest.iter().take_while(|f| f.size <= IN_MEMORY && { size += f.size; size <= BATCH }).count();
             if batch == 0 {
-                if let Err(e) = add(&mut zip, &rest[0], progress) {
-                    return Err(io::Error::new(e.kind(), format!("{}: {e}", rest[0].name)));
-                }
+                let f = &rest[0];
                 rest = &rest[1..];
+                let mut input = match Input::open(f) {
+                    Ok(input) => input,
+                    Err(e) => {
+                        failed.lock().unwrap().push((f.path.clone(), e.to_string()));
+                        continue;
+                    }
+                };
+                match add(&mut zip, &mut input, f, progress) {
+                    Ok(()) => {}
+                    Err(e) if input.failed => {
+                        zip.abort_file()?;
+                        failed.lock().unwrap().push((f.path.clone(), e.to_string()));
+                    }
+                    Err(e) => return Err(io::Error::new(e.kind(), format!("{}: {e}", f.name))),
+                }
                 continue;
             }
             let packed: Vec<Option<Vec<u8>>> = rest[..batch]
                 .par_iter()
                 .map(|f| {
                     let mut one = ZipWriter::new(Cursor::new(Vec::new()));
-                    match add(&mut one, f, progress).and_then(|_| Ok(one.finish()?.into_inner())) {
+                    match Input::open(f).and_then(|mut input| add(&mut one, &mut input, f, progress)).and_then(|_| Ok(one.finish()?.into_inner())) {
                         Ok(bytes) => Some(bytes),
                         Err(e) => {
                             failed.lock().unwrap().push((f.path.clone(), e.to_string()));
@@ -143,16 +156,33 @@ fn write_zip(sources: &[PathBuf], target: &Path, progress: &Progress, report: &m
     write().map_err(|e| (true, e))
 }
 
-fn add<W: Write + Seek>(zip: &mut ZipWriter<W>, f: &Source, progress: &Progress) -> io::Result<()> {
+/// Remembers that reading failed, because then only this file is left out. A failed write ends the whole zip.
+struct Input {
+    file: File,
+    failed: bool,
+}
+
+impl Input {
+    fn open(f: &Source) -> io::Result<Input> {
+        Ok(Input { file: File::open(real(&f.path))?, failed: false })
+    }
+}
+
+impl Read for Input {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        self.file.read(buffer).inspect_err(|_| self.failed = true)
+    }
+}
+
+fn add<W: Write + Seek>(zip: &mut ZipWriter<W>, input: &mut Input, f: &Source, progress: &Progress) -> io::Result<()> {
     let ext = f.path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
     let method = if ALREADY_PACKED.contains(&ext.as_str()) { CompressionMethod::Stored } else { CompressionMethod::Deflated };
     let options = SimpleFileOptions::default()
         .compression_method(method)
         .large_file(f.size >= u32::MAX as u64)
         .last_modified_time(to_zip_time(f.modified));
-    let mut input = File::open(&f.path)?;
     zip.start_file(f.name.as_str(), options)?;
-    pump(&mut input, zip, u64::MAX, progress)?;
+    pump(input, zip, u64::MAX, progress)?;
     progress.done_files.fetch_add(1, Relaxed);
     Ok(())
 }
@@ -342,5 +372,38 @@ fn set_modified(path: &Path, time: DateTime) {
         if DosDateTimeToFileTime(date, time, &mut local) != 0 && LocalFileTimeToFileTime(&local, &mut utc) != 0 {
             SetFileTime(file.as_raw_handle() as _, std::ptr::null(), std::ptr::null(), &utc);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn folder(name: &str) -> PathBuf {
+        let root = std::env::temp_dir().join(format!("sm-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        root
+    }
+
+    #[test]
+    fn a_locked_file_does_not_stop_the_zip() {
+        let root = folder("locked");
+        let big = vec![7; IN_MEMORY as usize + 1];
+        let paths = ["a closed.bin", "b.txt", "c big.bin", "d locked.bin"].map(|n| root.join(n));
+        [&paths[0], &paths[2], &paths[3]].iter().for_each(|p| fs::write(p, &big).unwrap());
+        fs::write(&paths[1], "text").unwrap();
+        let closed = OpenOptions::new().read(true).share_mode(0).open(&paths[0]).unwrap();
+        let locked = OpenOptions::new().write(true).open(&paths[3]).unwrap();
+        locked.lock().unwrap();
+
+        let report = compress(&paths, &Progress::default());
+        assert_eq!(report.failed.iter().map(|f| &f.0).collect::<Vec<_>>(), [&paths[0], &paths[3]]);
+        let mut zip = ZipArchive::new(File::open(&report.finished[0].1).unwrap()).unwrap();
+        assert_eq!(zip.len(), 2);
+        assert_eq!(io::copy(&mut zip.by_name("c big.bin").unwrap(), &mut io::sink()).unwrap(), big.len() as u64);
+        assert_eq!(io::read_to_string(zip.by_name("b.txt").unwrap()).unwrap(), "text");
+        drop((zip, closed, locked));
+        fs::remove_dir_all(root).unwrap();
     }
 }
