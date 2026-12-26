@@ -39,7 +39,7 @@ impl Finder {
         if !meta.is_file() || meta.len() == 0 || meta.len() > MAX_FILE || meta.file_attributes() & NOT_ON_DISK != 0 {
             return None;
         }
-        let ext = path.extension()?.to_string_lossy().to_lowercase();
+        let ext = path.extension().unwrap_or_default().to_string_lossy().to_lowercase();
         if is_document(&ext) {
             let text = self.read_document(path)?;
             return find(&text, &self.lower);
@@ -47,7 +47,7 @@ impl Finder {
         let mut data = Vec::new();
         let mut file = std::fs::File::open(path).ok()?;
         Read::by_ref(&mut file).take(4096).read_to_end(&mut data).ok()?;
-        if data.contains(&0) && !data.starts_with(&[0xFF, 0xFE]) {
+        if data.contains(&0) && !data.starts_with(&[0xFF, 0xFE]) && !data.starts_with(&[0xFE, 0xFF]) {
             return None;
         }
         file.read_to_end(&mut data).ok()?;
@@ -71,11 +71,13 @@ fn is_document(ext: &str) -> bool {
 }
 
 fn decode(data: &[u8]) -> String {
+    let wide = |rest: &[u8], unit: fn([u8; 2]) -> u16| {
+        let units: Vec<u16> = rest.chunks_exact(2).map(|c| unit([c[0], c[1]])).collect();
+        String::from_utf16_lossy(&units)
+    };
     match data {
-        [0xFF, 0xFE, rest @ ..] => {
-            let units: Vec<u16> = rest.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
-            String::from_utf16_lossy(&units)
-        }
+        [0xFF, 0xFE, rest @ ..] => wide(rest, u16::from_le_bytes),
+        [0xFE, 0xFF, rest @ ..] => wide(rest, u16::from_be_bytes),
         data => String::from_utf8_lossy(data).into_owned(),
     }
 }
@@ -240,6 +242,21 @@ mod tests {
         assert!(find_ascii(b"xxNeedle", b"needle") && !find_ascii(b"need", b"needle"));
         let long = format!("{}needle", "é".repeat(300));
         assert!(find(&long, "needle").unwrap().text.contains("needle"));
+    }
+
+    #[test]
+    fn looks_in_files_without_an_ending_and_in_both_kinds_of_utf_16() {
+        let root = std::env::temp_dir().join(format!("sm-plain-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let units = |unit: fn(u16) -> [u8; 2]| "\u{feff}one\nThe needle".encode_utf16().flat_map(unit).collect::<Vec<u8>>();
+        let files = [("README", b"one\nThe needle".to_vec()), ("a.txt", units(u16::to_le_bytes)), ("b.txt", units(u16::to_be_bytes)), ("program", b"\0needle".to_vec())];
+        let mut finder = Finder::new("Needle");
+        let found = files.map(|(name, data)| {
+            std::fs::write(root.join(name), data).unwrap();
+            finder.first(&root.join(name)).map(|f| f.line)
+        });
+        assert_eq!(found, [Some(2), Some(2), Some(2), None]);
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
