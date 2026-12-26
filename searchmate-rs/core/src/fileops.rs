@@ -85,7 +85,7 @@ fn is_odd(path: &Path) -> bool {
 }
 
 /// The path in the form that always means exactly this file.
-pub(crate) fn real(path: &Path) -> PathBuf {
+pub fn real(path: &Path) -> PathBuf {
     let mut parts = path.components();
     let (Some(Component::Prefix(prefix)), Some(Component::RootDir)) = (parts.next(), parts.next()) else { return path.into() };
     let mut out = OsString::from("\\\\?\\");

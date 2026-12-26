@@ -338,7 +338,9 @@ impl App {
         if matches!(job, Job::Paste { mode: Mode::Move, .. } | Job::Rename { .. } | Job::MoveBack(..)) {
             self.tags_follow(&[&report.finished[..], &report.parts.files[..]].concat());
         }
-        if let Some(undo) = undo.filter(|_| !made.is_empty() && !made.iter().any(|p| is_away(p))) {
+        let undo = undo.filter(|_| !made.is_empty() && !made.iter().any(|p| is_away(p)));
+        let can_undo = undo.is_some();
+        if let Some(undo) = undo {
             self.remember(undo);
         }
         if let Job::Paste { sources, .. } = &job {
@@ -353,7 +355,7 @@ impl App {
                 format!("{said}. Failed: {}{more}. {why}", name_of(path)).trim_start_matches(". ").to_owned()
             }
             None if report.cancelled && goes_on => format!("Cancelled. {said}. Press Ctrl+Z to go on."),
-            None if report.cancelled && some > 0 => format!("Cancelled. {said}. Press Ctrl+Z to undo that."),
+            None if report.cancelled && some > 0 && can_undo => format!("Cancelled. {said}. Press Ctrl+Z to undo that."),
             None if report.cancelled => format!("Cancelled. {said}").trim_end().to_owned(),
             None if report.used_windows => "Done".into(),
             None => said,

@@ -5,15 +5,14 @@ use searchmate_core::sftp::{Entry, Sftp, is_remote as is_server};
 use searchmate_core::places::{BIN_NAME, is_bin};
 use searchmate_core::{phone, shell};
 use std::collections::{HashMap, HashSet};
+use std::ffi::OsString;
 use std::io::{self, ErrorKind, Write};
-use std::os::windows::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering::Relaxed;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const SECONDS_1601_TO_1970: u64 = 11_644_473_600;
-const REPARSE_POINT: u32 = 0x400;
 
 type Slot = Arc<Mutex<Option<Sftp>>>;
 static OPEN: Mutex<Option<HashMap<String, Slot>>> = Mutex::new(None);
@@ -195,18 +194,29 @@ pub fn paste(sources: &[PathBuf], dest: &Path, mode: Mode, owner: isize, progres
     let uploading = is_server(dest);
     for source in sources {
         let server = split(if uploading { dest } else { source }).0;
+        let mut sent = Sent::default();
         let result = match open.entry(server.clone()) {
             std::collections::hash_map::Entry::Occupied(e) => Ok(e.into_mut()),
             std::collections::hash_map::Entry::Vacant(e) => connect(&server).map(|sftp| e.insert(sftp)),
         }
-        .and_then(|sftp| if uploading { upload(sftp, source, dest, progress) } else { download(sftp, source, dest, progress) });
-        match result {
-            Ok(to) => report.finished.push((source.clone(), to)),
-            Err(e) if e.kind() == ErrorKind::Interrupted => {}
-            Err(e) => {
-                open.remove(&server);
-                report.failed.push((source.clone(), e.to_string()));
-            }
+        .and_then(|sftp| if uploading { upload(sftp, source, dest, progress, &mut sent) } else { download(sftp, source, dest, progress, &mut sent) });
+        let complete = result.is_ok() && sent.failed.is_empty();
+        if let Err(e) = result
+            && e.kind() != ErrorKind::Interrupted
+        {
+            open.remove(&server);
+            report.failed.push((source.clone(), e.to_string()));
+        }
+        report.failed.append(&mut sent.failed);
+        if complete {
+            report.finished.push((source.clone(), sent.top));
+        } else if !sent.files.is_empty() {
+            report.parts.tops.push(sent.top);
+            report.parts.folders.append(&mut sent.folders);
+            report.parts.files.append(&mut sent.files);
+        } else if !uploading {
+            // Folders that hold nothing. The ones that are not empty stay.
+            sent.folders.iter().rev().for_each(|(_, made)| drop(std::fs::remove_dir(made)));
         }
         if progress.cancel.load(Relaxed) {
             report.cancelled = true;
@@ -216,9 +226,31 @@ pub fn paste(sources: &[PathBuf], dest: &Path, mode: Mode, owner: isize, progres
     report
 }
 
+/// What arrived of one file or folder.
+#[derive(Default)]
+struct Sent {
+    top: PathBuf,
+    folders: Vec<(PathBuf, PathBuf)>,
+    files: Vec<(PathBuf, PathBuf)>,
+    failed: Vec<(PathBuf, String)>,
+}
+
+impl Sent {
+    /// One bad file does not stop the others. A lost connection, a full disk or a cancel does.
+    fn failed(&mut self, sftp: &mut Sftp, path: &Path, e: io::Error) -> io::Result<()> {
+        if matches!(e.kind(), ErrorKind::Interrupted | ErrorKind::StorageFull) || sftp.real_path(".").is_err() {
+            return Err(e);
+        }
+        self.failed.push((path.to_owned(), e.to_string()));
+        Ok(())
+    }
+}
+
 struct Part {
     from: String,
-    to: String,
+    /// The same place as a path that can be shown.
+    source: PathBuf,
+    to: PathBuf,
     is_dir: bool,
     modified: u64,
 }
@@ -235,92 +267,141 @@ fn step(progress: &Progress) -> impl FnMut(u64) -> bool {
     }
 }
 
-fn download(sftp: &mut Sftp, source: &Path, dest: &Path, progress: &Progress) -> io::Result<PathBuf> {
+fn download(sftp: &mut Sftp, source: &Path, dest: &Path, progress: &Progress, sent: &mut Sent) -> io::Result<()> {
     let from = split(source).1;
     let name = source.file_name().unwrap_or_default().to_string_lossy().into_owned();
-    let to = dest.join(free_name(&fits_windows(&name)?, |n| dest.join(n).symlink_metadata().is_ok()));
+    sent.top = dest.join(free_name(&fits_windows(&name)?, |n| dest.join(n).symlink_metadata().is_ok()));
     let top = sftp.entry(&from)?;
     let mut parts = Vec::new();
-    let first = Part { from, to: to.to_string_lossy().into_owned(), is_dir: top.is_dir, modified: top.modified };
     if !top.is_dir {
         count(progress, top.size);
     }
-    let mut folders = vec![first];
-    while let Some(part) = folders.pop() {
+    let mut queue = vec![Part { from, source: source.into(), to: sent.top.clone(), is_dir: top.is_dir, modified: top.modified }];
+    while let Some(part) = queue.pop() {
         if progress.cancel.load(Relaxed) {
             return Err(ErrorKind::Interrupted.into());
         }
-        if part.is_dir {
-            // Links to folders can point back up, which would never end.
-            for e in sftp.list(&part.from)?.into_iter().filter(|e| !(e.is_link && e.is_dir)) {
-                if !e.is_dir {
-                    count(progress, e.size);
-                }
-                folders.push(Part {
-                    from: format!("{}/{}", part.from.trim_end_matches('/'), e.name),
-                    to: format!("{}\\{}", part.to, fits_windows(&e.name)?),
-                    is_dir: e.is_dir,
-                    modified: e.modified,
-                });
+        let entries = if part.is_dir { sftp.list(&part.from) } else { Ok(Vec::new()) };
+        let entries = match entries {
+            Ok(entries) => entries,
+            Err(e) => {
+                sent.failed(sftp, &part.source, e)?;
+                continue;
             }
+        };
+        // Links to folders can point back up, which would never end.
+        for e in entries.into_iter().filter(|e| !(e.is_link && e.is_dir)) {
+            // Joining would take a name such as `c:x` for a drive.
+            let source = PathBuf::from(format!("{}/{}", part.source.display(), e.name));
+            let to = match fits_windows(&e.name) {
+                Ok(name) => part.to.join(name),
+                Err(why) => {
+                    sent.failed.push((source, why.to_string()));
+                    continue;
+                }
+            };
+            if !e.is_dir {
+                count(progress, e.size);
+            }
+            let from = format!("{}/{}", part.from.trim_end_matches('/'), e.name);
+            queue.push(Part { from, source, to, is_dir: e.is_dir, modified: e.modified });
         }
         parts.push(part);
     }
-    for part in &parts {
+    for part in parts {
         if part.is_dir {
             std::fs::create_dir(&part.to)?;
+            sent.folders.push((part.source, part.to));
             continue;
         }
-        let mut file = std::fs::File::create_new(&part.to)?;
-        let result = sftp.download(&part.from, &mut file, step(progress)).and_then(|()| file.flush());
-        if let Err(e) = result {
-            drop(file);
-            let _ = std::fs::remove_file(&part.to);
-            return Err(e);
-        }
-        if part.modified > 0 {
-            let _ = file.set_modified(UNIX_EPOCH + Duration::from_secs(part.modified));
+        match download_one(sftp, &part, progress) {
+            Ok(()) => sent.files.push((part.source, part.to)),
+            Err(e) => sent.failed(sftp, &part.source, e)?,
         }
         progress.done_files.fetch_add(1, Relaxed);
     }
-    Ok(to)
+    Ok(())
+}
+
+fn download_one(sftp: &mut Sftp, part: &Part, progress: &Progress) -> io::Result<()> {
+    let mut file = std::fs::File::create_new(&part.to)?;
+    let result = sftp.download(&part.from, &mut file, step(progress)).and_then(|()| file.flush());
+    if let Err(e) = result {
+        drop(file);
+        let _ = std::fs::remove_file(&part.to);
+        return Err(e);
+    }
+    if part.modified > 0 {
+        let _ = file.set_modified(UNIX_EPOCH + Duration::from_secs(part.modified));
+    }
+    Ok(())
 }
 
 fn fits_windows(name: &str) -> io::Result<String> {
     fileops::check_name(name).map(|()| name.to_owned()).map_err(|why| io::Error::other(format!("Windows can't store \"{name}\". {why}")))
 }
 
-fn upload(sftp: &mut Sftp, source: &Path, dest: &Path, progress: &Progress) -> io::Result<PathBuf> {
+fn upload(sftp: &mut Sftp, source: &Path, dest: &Path, progress: &Progress, sent: &mut Sent) -> io::Result<()> {
     let folder = split(dest).1;
     let taken = names(sftp.list(&folder)?);
     let name = free_name(&source.file_name().unwrap_or_default().to_string_lossy(), |n| taken.contains(n));
+    sent.top = dest.join(&name);
     let mut parts = Vec::new();
-    let mut folders = vec![(source.to_path_buf(), format!("{}/{name}", folder.trim_end_matches('/')))];
-    while let Some((from, to)) = folders.pop() {
-        let meta = from.symlink_metadata()?;
-        let is_dir = meta.is_dir();
-        if is_dir && meta.file_attributes() & REPARSE_POINT == 0 {
-            for entry in std::fs::read_dir(&from)? {
-                let entry = entry?;
-                folders.push((entry.path(), format!("{to}/{}", entry.file_name().to_string_lossy())));
-            }
-        } else if !is_dir {
-            count(progress, meta.len());
+    let mut queue = vec![(source.to_path_buf(), format!("{}/{name}", folder.trim_end_matches('/')))];
+    while let Some((from, to)) = queue.pop() {
+        if progress.cancel.load(Relaxed) {
+            return Err(ErrorKind::Interrupted.into());
         }
-        parts.push((from, to, is_dir));
+        match look_at(&from) {
+            Ok(Look::File(size)) => {
+                count(progress, size);
+                parts.push((from, to, false));
+            }
+            Ok(Look::Folder(inside)) => {
+                queue.extend(inside.into_iter().map(|name| (from.join(&name), format!("{to}/{}", name.to_string_lossy()))));
+                parts.push((from, to, true));
+            }
+            Err(e) => sent.failed.push((from, e.to_string())),
+        }
     }
     for (from, to, is_dir) in parts {
         if progress.cancel.load(Relaxed) {
             return Err(ErrorKind::Interrupted.into());
         }
+        let place = dest.join(to[folder.trim_end_matches('/').len()..].trim_start_matches('/'));
         if is_dir {
             sftp.new_folder(&to)?;
-        } else {
-            sftp.upload(&mut std::fs::File::open(from)?, &to, step(progress))?;
-            progress.done_files.fetch_add(1, Relaxed);
+            sent.folders.push((from, place));
+            continue;
+        }
+        let done = std::fs::File::open(fileops::real(&from)).and_then(|mut file| sftp.upload(&mut file, &to, step(progress)));
+        match done {
+            Ok(()) => sent.files.push((from, place)),
+            Err(e) => sent.failed(sftp, &from, e)?,
+        }
+        progress.done_files.fetch_add(1, Relaxed);
+    }
+    Ok(())
+}
+
+enum Look {
+    File(u64),
+    Folder(Vec<OsString>),
+}
+
+fn look_at(path: &Path) -> io::Result<Look> {
+    let path = fileops::real(path);
+    let mut meta = path.symlink_metadata()?;
+    if meta.is_symlink() {
+        meta = path.metadata()?;
+        if meta.is_dir() {
+            return Err(io::Error::other("Links to folders are not copied"));
         }
     }
-    Ok(dest.join(name))
+    if !meta.is_dir() {
+        return Ok(Look::File(meta.len()));
+    }
+    std::fs::read_dir(&path)?.map(|entry| Ok(entry?.file_name())).collect::<io::Result<_>>().map(Look::Folder)
 }
 
 /// Gets a copy to open. It is read-only, because changes to it would not go back.
@@ -375,6 +456,51 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn one_bad_file_does_not_stop_a_folder() {
+        use std::os::windows::fs::OpenOptionsExt;
+        if !Path::new(TEST_SERVER).is_file() {
+            return eprintln!("skipped, no sftp-server here");
+        }
+        let root = std::env::temp_dir().join(format!("sm-remote-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        for folder in ["in\\deep", "down", "up"] {
+            std::fs::create_dir_all(root.join(folder)).unwrap();
+        }
+        for file in ["in\\a.txt", "in\\locked.txt", "in\\deep\\z.txt"] {
+            std::fs::write(root.join(file), file).unwrap();
+        }
+        let text = root.to_string_lossy().replace('\\', "/");
+        let there = PathBuf::from(format!("sftp://test/{}{}", text[..1].to_lowercase(), &text[2..]));
+        connect("test").unwrap().upload(&mut &b"x"[..], &(split(&there).1 + "/in/a:b.txt"), |_| true).unwrap();
+        let link = std::process::Command::new("cmd").args(["/c", "mklink", "/J"]).arg(root.join("in\\link")).arg(root.join("down")).output().unwrap();
+        assert!(link.status.success());
+        let locked = std::fs::OpenOptions::new().read(true).share_mode(0).open(root.join("in\\locked.txt")).unwrap();
+        let failed = |report: &Report| {
+            let mut names: Vec<_> = report.failed.iter().map(|f| f.0.file_name().unwrap().to_string_lossy().into_owned()).collect();
+            names.sort();
+            names
+        };
+
+        let report = paste(&[there.join("in")], &root.join("down"), Mode::Copy, 0, &Progress::default());
+        assert_eq!(failed(&report), ["a:b.txt", "locked.txt"], "{report:?}");
+        assert_eq!((report.finished.len(), &report.parts.tops[..], report.parts.files.len()), (0, &[root.join("down\\in")][..], 2));
+        assert!(root.join("down\\in\\a.txt").exists() && root.join("down\\in\\deep\\z.txt").exists());
+        assert!(!root.join("down\\in\\locked.txt").exists());
+
+        let report = paste(&[root.join("in")], &there.join("up"), Mode::Copy, 0, &Progress::default());
+        let names = failed(&report);
+        assert!(names.contains(&"link".to_owned()) && names.contains(&"locked.txt".to_owned()), "{report:?}");
+        assert!(report.parts.files.contains(&(root.join("in\\deep\\z.txt"), there.join("up/in/deep/z.txt"))), "{report:?}");
+        assert!(root.join("up\\in\\a.txt").exists() && root.join("up\\in\\deep\\z.txt").exists());
+
+        let report = paste(&[there.join("in\\locked.txt")], &root.join("up"), Mode::Copy, 0, &Progress::default());
+        assert!(report.failed.len() == 1 && report.finished.is_empty() && report.parts.tops.is_empty(), "{report:?}");
+        drop(locked);
+        std::fs::remove_dir(root.join("in\\link")).unwrap();
+        std::fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn paths_on_servers_and_phones() {
