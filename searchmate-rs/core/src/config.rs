@@ -1,5 +1,6 @@
 use serde_json::{Map, Value, json};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 pub const DEFAULT_HOTKEY: &str = "Control+Space";
 pub const POSITIONS: [&str; 7] = ["top-left", "top", "top-right", "center", "bottom-left", "bottom", "bottom-right"];
@@ -59,23 +60,53 @@ pub fn dir() -> Option<PathBuf> {
     std::env::var_os("SEARCHMATE_CONFIG").map(PathBuf::from).or_else(|| Some(dirs::config_dir()?.join(crate::NAME)))
 }
 
-fn read() -> Option<String> {
-    std::fs::read_to_string(dir()?.join("config.json")).ok()
+/// Nothing when the file does not exist. Fails when it can't be read, so that nobody saves over it.
+/// Text that is not UTF-8 is first copied to a file with "-damaged" in its name.
+pub fn read_text(file: &Path) -> std::io::Result<Option<String>> {
+    let mut tries = 5;
+    let data = loop {
+        match std::fs::read(file) {
+            Ok(data) => break data,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(e) if tries == 0 => return Err(e),
+            Err(_) => {
+                // Backup programs and virus scanners hold a file only for a moment.
+                tries -= 1;
+                std::thread::sleep(Duration::from_millis(30));
+            }
+        }
+    };
+    match String::from_utf8(data) {
+        Ok(text) => Ok(Some(text)),
+        Err(e) => {
+            std::fs::copy(file, damaged(file))?;
+            Ok(Some(String::from_utf8_lossy(e.as_bytes()).into_owned()))
+        }
+    }
+}
+
+fn damaged(file: &Path) -> PathBuf {
+    let part = |p: Option<&std::ffi::OsStr>| p.unwrap_or_default().to_string_lossy().into_owned();
+    file.with_file_name(format!("{}-damaged.{}", part(file.file_stem()), part(file.extension())))
 }
 
 pub fn load() -> Config {
-    read().map(|text| parse(&text)).unwrap_or_default()
+    let text = dir().and_then(|dir| read_text(&dir.join("config.json")).ok().flatten());
+    text.map(|text| parse(&text)).unwrap_or_default()
 }
 
 /// Changes one setting and leaves the rest of the file alone.
 pub fn set(key: &str, value: Value) -> std::io::Result<()> {
-    let folder = dir().ok_or_else(|| std::io::Error::other("There is no settings folder"))?;
-    std::fs::create_dir_all(&folder)?;
+    set_in(&dir().ok_or_else(|| std::io::Error::other("There is no settings folder"))?, key, value)
+}
+
+fn set_in(folder: &Path, key: &str, value: Value) -> std::io::Result<()> {
+    std::fs::create_dir_all(folder)?;
     let file = folder.join("config.json");
-    let mut all = match read().map(|text| serde_json::from_str::<Map<String, Value>>(&text)) {
+    let mut all = match read_text(&file)?.map(|text| serde_json::from_str::<Map<String, Value>>(&text)) {
         Some(Ok(all)) => all,
         Some(Err(_)) => {
-            std::fs::copy(&file, folder.join("config-damaged.json"))?;
+            std::fs::copy(&file, damaged(&file))?;
             Map::new()
         }
         None => Map::new(),
@@ -148,5 +179,27 @@ mod tests {
         let c = parse("broken");
         assert_eq!((c.theme, c.text, &c.position[..], &c.hotkey[..]), (Theme::System, 100, "center", DEFAULT_HOTKEY));
         assert_eq!(with_recent(vec!["a b".into(), "x".into()], "X"), ["X", "a b"]);
+    }
+
+    #[test]
+    fn settings_that_cannot_be_read_are_not_replaced() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = std::env::temp_dir().join(format!("sm-config-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (file, backup) = (dir.join("config.json"), dir.join("config-damaged.json"));
+        set_in(&dir, "theme", json!("dark")).unwrap();
+        let held = std::fs::OpenOptions::new().read(true).share_mode(4).open(&file).unwrap();
+        assert!(set_in(&dir, "color", json!("blue")).is_err());
+        drop(held);
+        set_in(&dir, "color", json!("blue")).unwrap();
+        let now = parse(&read_text(&file).unwrap().unwrap());
+        assert_eq!((now.theme, COLORS[now.color], backup.exists()), (Theme::Dark, "blue", false));
+
+        let old: Vec<u8> = "\u{feff}{\"theme\":\"dark\"}".encode_utf16().flat_map(u16::to_le_bytes).collect();
+        std::fs::write(&file, &old).unwrap();
+        set_in(&dir, "color", json!("rose")).unwrap();
+        assert_eq!(std::fs::read(&backup).unwrap(), old);
+        assert_eq!(read_text(&dir.join("none")).unwrap(), None);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }
