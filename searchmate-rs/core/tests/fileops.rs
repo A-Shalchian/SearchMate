@@ -1,4 +1,4 @@
-use searchmate_core::fileops::{Mode, Progress, check_name, new_file, new_folder, paste, plan, recycle, rename, restore, transfer};
+use searchmate_core::fileops::{Mode, Progress, check_name, move_back, new_file, new_folder, paste, plan, recycle, rename, restore, transfer};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering::Relaxed;
@@ -97,6 +97,50 @@ fn move_across_drives_removes_only_what_was_copied() {
     assert_eq!(r.failed.len(), 1, "{r:?}");
     assert!(src.join("a").join("6.txt").exists());
     assert_eq!(fs::read_to_string(to.join("a").join("6.txt")).unwrap(), "file 6");
+    assert_eq!((r.parts.files.len(), &r.parts.tops), (300, &vec![to.clone()]));
+
+    fs::remove_file(to.join("a").join("6.txt")).unwrap();
+    let back = move_back(&[], &r.parts, 0, &Progress::default());
+    assert!(back.failed.is_empty() && !back.used_windows, "{back:?}");
+    check_tree(&src);
+    assert!(!to.exists(), "no empty folders stay behind");
+}
+
+#[test]
+fn a_stopped_copy_or_move_says_what_arrived_and_can_go_back() {
+    let Some(other) = other_drive() else { return eprintln!("skipped: no second drive") };
+    let (t, o) = (Temp::new(&std::env::temp_dir(), "stop"), Temp::new(&other, "stop"));
+    let src = t.0.join("src");
+    fs::create_dir_all(src.join("in").join("empty")).unwrap();
+    for i in 0..200 {
+        fs::write(src.join("in").join(format!("{i}.bin")), vec![i as u8; 1_000_000]).unwrap();
+    }
+    let count = |dir: &Path| fs::read_dir(dir).map_or(0, |d| d.flatten().filter(|e| e.path().is_file()).count());
+    for mode in [Mode::Copy, Mode::Move] {
+        let to = o.0.join("to");
+        let progress = Progress::default();
+        let r = std::thread::scope(|s| {
+            s.spawn(|| {
+                while progress.done_files.load(Relaxed) < 5 {
+                    std::hint::spin_loop();
+                }
+                progress.cancel.store(true, Relaxed);
+            });
+            transfer(vec![(src.clone(), to.clone())], mode, 0, &progress)
+        });
+        let came = count(&to.join("in"));
+        assert!(r.cancelled && r.finished.is_empty() && (5..200).contains(&came), "{came}");
+        assert_eq!((r.parts.files.len(), &r.parts.tops), (came, &vec![to.clone()]));
+        if mode == Mode::Copy {
+            assert_eq!(count(&src.join("in")), 200);
+            fs::remove_dir_all(&to).unwrap();
+        } else {
+            assert_eq!(count(&src.join("in")), 200 - came);
+            let back = move_back(&[], &r.parts, 0, &Progress::default());
+            assert_eq!(back.finished.len(), came, "{:?}", back.failed);
+            assert!(count(&src.join("in")) == 200 && src.join("in").join("empty").is_dir() && !to.exists());
+        }
+    }
 }
 
 #[test]
@@ -113,7 +157,7 @@ fn refuses_a_folder_inside_itself_and_cancels_cleanly() {
     let progress = Progress::default();
     progress.cancel.store(true, Relaxed);
     let r = transfer(vec![(src.clone(), t.0.join("copy"))], Mode::Copy, 0, &progress);
-    assert!(r.cancelled && r.finished.is_empty());
+    assert!(r.cancelled && r.finished.is_empty() && !t.0.join("copy").exists());
     check_tree(&src);
 }
 

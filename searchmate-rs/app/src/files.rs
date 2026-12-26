@@ -1,7 +1,7 @@
 use crate::pane::{Pane, Reveal};
 use crate::remote::{self, is_away};
 use crate::{App, count, on_ui_thread, with_app};
-use searchmate_core::fileops::{self, Mode, Progress, Report};
+use searchmate_core::fileops::{self, Mode, Parts, Progress, Report};
 use searchmate_core::working::Working;
 use searchmate_core::{actions, archive, bulk, clipboard, glass, metrics, shell, verbs};
 use slint::winit_030::WinitWindowAccessor;
@@ -18,7 +18,8 @@ const MAX_UNDO: usize = 50;
 
 pub enum Job {
     Paste { sources: Vec<PathBuf>, dest: PathBuf, mode: Mode },
-    MoveBack(Vec<(PathBuf, PathBuf)>),
+    /// As (place now, old place), and what arrived of a move that stopped part way.
+    MoveBack(Vec<(PathBuf, PathBuf)>, Parts),
     Recycle(Vec<PathBuf>),
     /// Undoes a copy, so it can't be undone itself: Ctrl+Z would then go back and forth.
     TakeBack(Vec<PathBuf>),
@@ -50,14 +51,14 @@ impl Job {
             Job::Recycle(paths) | Job::TakeBack(paths) if paths.iter().any(|p| is_away(p)) => Some("Deleting is off for phones and servers, because they have no Recycle Bin"),
             Job::Zip(paths) if paths.iter().any(|p| is_away(p)) => Some("Copy it to this computer first"),
             Job::Unzip { archive, .. } if is_away(archive) => Some("Copy it to this computer first"),
-            Job::Rename { pairs, .. } | Job::MoveBack(pairs) | Job::Fill { pairs, .. } if away(pairs) => Some("Rename one item at a time on a server"),
+            Job::Rename { pairs, .. } | Job::MoveBack(pairs, _) | Job::Fill { pairs, .. } if away(pairs) => Some("Rename one item at a time on a server"),
             _ => None,
         }
     }
 }
 
 enum Undo {
-    Move(Vec<(PathBuf, PathBuf)>),
+    Move(Vec<(PathBuf, PathBuf)>, Parts),
     Create(Vec<PathBuf>),
     Rename(Vec<(PathBuf, PathBuf)>),
     Recycle(Vec<(PathBuf, PathBuf)>),
@@ -137,7 +138,7 @@ impl App {
     pub fn undo(&self) {
         let last = self.files.undo.borrow_mut().pop();
         match last {
-            Some(Undo::Move(pairs)) => self.start(Job::MoveBack(pairs.into_iter().map(|(from, to)| (to, from)).collect())),
+            Some(Undo::Move(pairs, parts)) => self.start(Job::MoveBack(pairs.into_iter().map(|(from, to)| (to, from)).collect(), parts)),
             Some(Undo::Create(paths)) => self.start(Job::TakeBack(paths)),
             Some(Undo::Recycle(pairs)) => self.start(Job::Restore(pairs.into_iter().map(|(home, bin)| (bin, home)).collect())),
             Some(Undo::Rename(pairs)) => {
@@ -250,11 +251,16 @@ impl App {
     }
 
     fn show_result(&self, job: Job, report: Report) {
-        let done = count(report.finished.len(), "item");
+        let some = report.parts.files.len();
+        let done = match report.finished.len() {
+            0 if some > 0 => count(some, "file"),
+            n if some > 0 => format!("{} and {} from other folders", count(n, "item"), count(some, "file")),
+            n => count(n, "item"),
+        };
         let pairs = report.finished.clone();
-        let made: Vec<PathBuf> = pairs.iter().map(|p| p.1.clone()).collect();
+        let made: Vec<PathBuf> = pairs.iter().map(|p| p.1.clone()).chain(report.parts.tops.iter().cloned()).collect();
         let (said, undo) = match &job {
-            Job::Paste { mode: Mode::Move, .. } => (format!("Moved {done}"), Some(Undo::Move(pairs))),
+            Job::Paste { mode: Mode::Move, .. } => (format!("Moved {done}"), Some(Undo::Move(pairs, report.parts.clone()))),
             Job::Paste { mode: Mode::Copy, .. } | Job::Fill { .. } => (format!("Copied {done}"), Some(Undo::Create(made.clone()))),
             Job::Rename { back: false, .. } => (format!("Renamed {done}"), Some(Undo::Rename(pairs))),
             Job::Rename { back: true, .. } => (format!("Renamed {done} back"), None),
@@ -263,7 +269,7 @@ impl App {
             Job::Unzip { .. } => {
                 (made.first().map(|p| format!("Extracted everything into the folder {}", name_of(p))).unwrap_or_default(), Some(Undo::Create(made.clone())))
             }
-            Job::MoveBack(_) => (format!("Moved {done} back"), None),
+            Job::MoveBack(..) => (format!("Moved {done} back"), None),
             Job::Fetch(_) => {
                 if let Some(copy) = made.first() {
                     actions::open(&copy.to_string_lossy());
@@ -279,8 +285,8 @@ impl App {
             Job::TakeBack(_) => (format!("Moved {done} to the Recycle Bin"), None),
             Job::Restore(_) => (format!("Brought back {done}"), None),
         };
-        if matches!(job, Job::Paste { mode: Mode::Move, .. } | Job::Rename { .. } | Job::MoveBack(_)) {
-            self.tags_follow(&report.finished);
+        if matches!(job, Job::Paste { mode: Mode::Move, .. } | Job::Rename { .. } | Job::MoveBack(..)) {
+            self.tags_follow(&[&report.finished[..], &report.parts.files[..]].concat());
         }
         if let Some(undo) = undo.filter(|_| !made.is_empty() && !made.iter().any(|p| is_away(p))) {
             self.remember(undo);
@@ -290,6 +296,7 @@ impl App {
                 let more = if report.failed.len() > 1 { format!(" and {} more", report.failed.len() - 1) } else { String::new() };
                 format!("{said}. Failed: {}{more}. {why}", name_of(path)).trim_start_matches(". ").to_owned()
             }
+            None if report.cancelled && some > 0 => format!("Cancelled. {said}. Press Ctrl+Z to undo that."),
             None if report.cancelled => format!("Cancelled. {said}").trim_end().to_owned(),
             None if report.used_windows => "Done".into(),
             None => said,
@@ -391,7 +398,7 @@ fn run(job: &Job, owner: isize, progress: &Progress) -> Report {
         Job::Fetch(source) => remote::fetch(source, owner, progress),
         Job::Paste { sources, dest, mode } => fileops::paste(sources, dest, *mode, owner, progress),
         Job::Fill { pairs, mode } => fileops::transfer(pairs.clone(), *mode, owner, progress),
-        Job::MoveBack(pairs) => fileops::transfer(pairs.clone(), Mode::Move, owner, progress),
+        Job::MoveBack(pairs, parts) => fileops::move_back(pairs, parts, owner, progress),
         Job::Recycle(paths) | Job::TakeBack(paths) => fileops::recycle(paths, owner),
         Job::Restore(pairs) => fileops::restore(pairs),
         Job::Rename { pairs, .. } => bulk::rename_all(pairs),
@@ -456,7 +463,7 @@ impl Pane {
                     Ok(()) => {
                         app.tags_follow(&[(from.clone(), to.clone())]);
                         if !is_away(&from) {
-                            app.remember(Undo::Move(vec![(from, to)]));
+                            app.remember(Undo::Move(vec![(from, to)], Parts::default()));
                         }
                         pane.after_change(Reveal::Names(vec![name.clone()]), &format!("Renamed to {name}"));
                     }

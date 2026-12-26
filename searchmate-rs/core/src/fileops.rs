@@ -56,10 +56,21 @@ impl Progress {
 pub struct Report {
     /// Top-level items that arrived, as (from, to).
     pub finished: Vec<(PathBuf, PathBuf)>,
+    pub parts: Parts,
     pub failed: Vec<(PathBuf, String)>,
     pub cancelled: bool,
     /// Windows showed its own dialogs for part of the work, so `finished` is not the full story.
     pub used_windows: bool,
+}
+
+/// What arrived of items that were stopped or failed part way.
+#[derive(Default, Debug, Clone)]
+pub struct Parts {
+    /// New places that hold nothing but what arrived.
+    pub tops: Vec<PathBuf>,
+    /// Every folder that was made, as (from, to), outer ones first.
+    pub folders: Vec<Pair>,
+    pub files: Vec<Pair>,
 }
 
 type Pair = (PathBuf, PathBuf);
@@ -161,6 +172,24 @@ pub fn transfer(pairs: Vec<Pair>, mode: Mode, owner: isize, progress: &Progress)
     report
 }
 
+/// Undoes a move, also one that stopped part way. `pairs` are (place now, old place).
+pub fn move_back(pairs: &[Pair], parts: &Parts, owner: isize, progress: &Progress) -> Report {
+    for (home, _) in &parts.folders {
+        let _ = fs::create_dir_all(home);
+    }
+    let files = parts.files.iter().map(|(home, now)| (now.clone(), home.clone()));
+    let report = transfer(pairs.iter().cloned().chain(files).collect(), Mode::Move, owner, progress);
+    remove_empty(&parts.folders);
+    report
+}
+
+/// remove_dir refuses a folder that still has anything in it.
+fn remove_empty(made: &[Pair]) {
+    for (_, to) in made.iter().rev() {
+        let _ = fs::remove_dir(to);
+    }
+}
+
 pub fn rename(from: &Path, to: &Path) -> io::Result<()> {
     match unsafe { MoveFileExW(wide_path(from).as_ptr(), wide_path(to).as_ptr(), 0) } {
         0 => Err(io::Error::last_os_error()),
@@ -257,10 +286,11 @@ fn copy_trees(pairs: Vec<Pair>, mode: Mode, progress: &Progress, report: &mut Re
     }
 
     let mut handed_over = HashSet::new();
+    let mut made: Vec<Vec<Pair>> = vec![Vec::new(); roots.len()];
     for (root, dirs) in dirs.iter().enumerate() {
         for (i, (from, to)) in dirs.iter().enumerate() {
-            let made = unsafe { CreateDirectoryExW(wide_path(from).as_ptr(), wide_path(to).as_ptr(), null()) };
-            if made == 0 {
+            let ok = unsafe { CreateDirectoryExW(wide_path(from).as_ptr(), wide_path(to).as_ptr(), null()) };
+            if ok == 0 {
                 let e = io::Error::last_os_error();
                 if i == 0 && e.kind() == io::ErrorKind::PermissionDenied {
                     handed_over.insert(root);
@@ -269,18 +299,22 @@ fn copy_trees(pairs: Vec<Pair>, mode: Mode, progress: &Progress, report: &mut Re
                 }
                 failed_roots.insert(root);
                 report.failed.push((from.clone(), e.to_string()));
+            } else {
+                made[root].push((from.clone(), to.clone()));
             }
         }
     }
 
     let failures = Mutex::new(Vec::new());
+    let arrived: Vec<AtomicBool> = files.iter().map(|_| AtomicBool::new(false)).collect();
     let copy_one = |i: usize| {
         let f = &files[i];
         if handed_over.contains(&f.root) || progress.cancelled() {
             return;
         }
-        if let Err(e) = copy_file(f, mode, progress) {
-            failures.lock().unwrap().push((i, e));
+        match copy_file(f, mode, progress) {
+            Ok(()) => arrived[i].store(true, Relaxed),
+            Err(e) => failures.lock().unwrap().push((i, e)),
         }
         progress.done_files.fetch_add(1, Relaxed);
     };
@@ -303,9 +337,19 @@ fn copy_trees(pairs: Vec<Pair>, mode: Mode, progress: &Progress, report: &mut Re
             report.failed.push((f.from.clone(), e.to_string()));
         }
     }
-    if mode == Mode::Move && !cancelled {
+    let mut incomplete = HashSet::new();
+    let mut came: Vec<Vec<Pair>> = vec![Vec::new(); roots.len()];
+    for (f, arrived) in files.into_iter().zip(arrived) {
+        if arrived.into_inner() {
+            came[f.root].push((f.from, f.to));
+        } else {
+            incomplete.insert(f.root);
+        }
+    }
+    if mode == Mode::Move {
         // remove_dir refuses a folder that still has anything in it, so files that were not copied stay put.
-        for (root, dirs) in dirs.iter().enumerate().filter(|(root, _)| !handed_over.contains(root)) {
+        let stopped = |root: &usize| cancelled && incomplete.contains(root);
+        for (root, dirs) in dirs.iter().enumerate().filter(|(root, _)| !handed_over.contains(root) && !stopped(root)) {
             for (from, _) in dirs.iter().rev() {
                 if fs::remove_dir(from).is_err() {
                     failed_roots.insert(root);
@@ -313,11 +357,25 @@ fn copy_trees(pairs: Vec<Pair>, mode: Mode, progress: &Progress, report: &mut Re
             }
         }
     }
-    let arrived = |(i, pair): (usize, Pair)| {
-        let ok = !cancelled && !failed_roots.contains(&i) && !handed_over.contains(&i);
-        ok.then_some(pair)
-    };
-    report.finished.extend(roots.into_iter().enumerate().filter_map(arrived));
+    for (i, ((pair, made), came)) in roots.into_iter().zip(made).zip(came).enumerate() {
+        if handed_over.contains(&i) {
+            continue;
+        }
+        if !failed_roots.contains(&i) && !incomplete.contains(&i) {
+            report.finished.push(pair);
+        } else if cancelled && came.is_empty() {
+            remove_empty(&made);
+        } else {
+            let whole = made.first().is_some_and(|(_, to)| *to == pair.1);
+            if whole {
+                report.parts.tops.push(pair.1);
+            } else {
+                report.parts.tops.extend(came.iter().map(|(_, to)| to.clone()));
+            }
+            report.parts.folders.extend(made);
+            report.parts.files.extend(came);
+        }
+    }
 }
 
 struct CopyState<'a> {
