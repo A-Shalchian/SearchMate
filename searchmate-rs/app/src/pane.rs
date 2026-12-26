@@ -217,7 +217,6 @@ impl Pane {
         }
         if !is_bin(&self.path()) {
             app().remember_folder(self.path());
-            app().used(self.path());
         }
         app().save_soon();
     }
@@ -609,8 +608,7 @@ impl Pane {
         let by = SortBy::ALL[column as usize];
         let (current, ascending) = self.sort();
         let ascending = if by == current { !ascending } else { by == SortBy::Name };
-        app().settings.borrow_mut().set_sort(self.path(), (by, ascending));
-        app().save_soon();
+        app().change_settings(|s| s.set_sort(self.path(), (by, ascending)));
         self.refresh(false);
     }
 

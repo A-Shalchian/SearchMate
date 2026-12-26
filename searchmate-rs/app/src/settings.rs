@@ -38,7 +38,25 @@ fn file() -> Option<PathBuf> {
 
 impl Settings {
     pub fn load() -> Settings {
-        file().and_then(|f| std::fs::read_to_string(f).ok()).map(|text| Settings::parse(&text)).unwrap_or_default()
+        Settings::saved().unwrap_or_default()
+    }
+
+    fn saved() -> Option<Settings> {
+        std::fs::read_to_string(file()?).ok().map(|text| Settings::parse(&text))
+    }
+
+    /// Takes over what other windows saved. Only the tabs belong to one window, the one with `keep_tabs`.
+    pub fn catch_up(&mut self, keep_tabs: bool) {
+        if let Some(saved) = Settings::saved() {
+            self.take(saved, keep_tabs);
+        }
+    }
+
+    fn take(&mut self, saved: Settings, keep_tabs: bool) {
+        let old = std::mem::replace(self, saved);
+        if keep_tabs {
+            (self.split, self.tabs, self.active) = (old.split, old.tabs, old.active);
+        }
     }
 
     /// Says whether the list is different now.
@@ -154,6 +172,18 @@ mod tests {
         };
         assert_eq!(Settings::parse(&s.to_text()), s);
         assert_eq!(Settings::parse("junk\nview=x\n"), Settings::default());
+    }
+
+    #[test]
+    fn a_window_keeps_only_its_tabs_when_another_one_saved() {
+        let mine = Settings { tabs: [vec!["C:\\mine".into()], vec![]], split: true, ..Default::default() };
+        let saved = Settings { pins: vec!["C:\\new pin".into()], tabs: [vec!["C:\\theirs".into()], vec![]], ..Default::default() };
+        let mut first = mine.clone();
+        first.take(saved.clone(), true);
+        assert_eq!((first.pins, first.tabs, first.split), (saved.pins.clone(), mine.tabs.clone(), true));
+        let mut other = mine;
+        other.take(saved.clone(), false);
+        assert_eq!(other, saved);
     }
 
     #[test]

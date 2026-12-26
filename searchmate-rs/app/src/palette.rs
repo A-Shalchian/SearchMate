@@ -109,7 +109,7 @@ impl App {
             let here = self.pane().path();
             let inside = self.pane().listing.borrow().iter().filter(|i| i.is_dir).map(|i| here.join(&i.name)).collect::<Vec<_>>();
             let mut seen = std::collections::HashSet::new();
-            let known = self.places.borrow().iter().cloned().chain(self.recent.borrow().iter().filter(|p| !places::is_left_over(p)).cloned()).chain(inside).collect::<Vec<_>>();
+            let known = self.places.borrow().iter().cloned().chain(self.settings.borrow().recent.iter().filter(|p| !places::is_left_over(p)).cloned()).chain(inside).collect::<Vec<_>>();
             for path in known.into_iter().filter(|p| seen.insert(p.clone())) {
                 let name = tab::title(&path);
                 let points = score(&name);
@@ -147,10 +147,15 @@ impl App {
     /// Newest first.
     pub fn remember_folder(&self, path: PathBuf) {
         const MAX_RECENT: usize = 60;
-        let mut recent = self.recent.borrow_mut();
-        recent.retain(|p| *p != path);
-        recent.insert(0, path);
-        recent.truncate(MAX_RECENT);
+        let changed = self.change_settings(|s| {
+            s.recent.retain(|p| *p != path);
+            s.recent.insert(0, path.clone());
+            s.recent.truncate(MAX_RECENT);
+            !crate::remote::is_away(&path) && s.use_now(path)
+        });
+        if changed {
+            self.load_places();
+        }
     }
 
     pub fn toggle_main_explorer(&self) {

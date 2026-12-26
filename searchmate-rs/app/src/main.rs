@@ -86,7 +86,6 @@ struct App {
     map: space_map::Map,
     report: report::Report,
     tags: Rc<RefCell<searchmate_core::tags::Tags>>,
-    recent: RefCell<Vec<PathBuf>>,
     phones: RefCell<Vec<String>>,
     dragging: Cell<bool>,
     idle_id: Cell<u64>,
@@ -217,7 +216,7 @@ impl App {
 
     fn choose_view(&self, view: i32) {
         self.pane().set_view(view);
-        self.save_soon();
+        self.change_settings(|s| s.view = self.pane().ui.get_view());
     }
 
     fn toggle_sizes(&self) {
@@ -231,7 +230,7 @@ impl App {
                 pane.refresh(true);
             }
         }
-        self.save_soon();
+        self.change_settings(|s| s.sizes = on);
     }
 
     fn save_soon(&self) {
@@ -247,47 +246,48 @@ impl App {
     }
 
     fn save_now(&self) {
-        let mut settings = self.settings.borrow_mut();
-        settings.view = self.pane().ui.get_view();
-        settings.sizes = self.ui.get_show_sizes();
-        settings.recent = self.recent.borrow().clone();
-        if self.keep_tabs {
+        if !self.keep_tabs {
+            return;
+        }
+        self.change_settings(|settings| {
             settings.split = self.ui.get_split();
             for pane in &self.panes {
                 settings.tabs[pane.side] = pane.tabs.borrow().iter().map(|t| t.path.clone()).collect();
                 settings.active[pane.side] = pane.active.get();
             }
-        } else {
-            let saved = Settings::load();
-            (settings.split, settings.tabs, settings.active) = (saved.split, saved.tabs, saved.active);
-        }
+        });
+    }
+
+    /// Reads the file again first and saves at once, because other windows use the same file.
+    fn change_settings<R>(&self, change: impl FnOnce(&mut Settings) -> R) -> R {
+        let mut settings = self.settings.borrow_mut();
+        settings.catch_up(self.keep_tabs);
+        let result = change(&mut settings);
         settings.save();
+        result
     }
 
     fn pin(&self) {
         let pane = self.pane();
         let Some(path) = pane.selected().and_then(|row| pane.rows.path(row)) else { return };
-        let mut settings = self.settings.borrow_mut();
-        if !settings.pins.contains(&path) {
-            settings.pins.push(path);
-        }
-        drop(settings);
+        self.change_settings(|s| {
+            if !s.pins.contains(&path) {
+                s.pins.push(path);
+            }
+        });
         self.load_places();
-        self.save_soon();
     }
 
     pub fn used(&self, path: PathBuf) {
-        if !remote::is_away(&path) && self.settings.borrow_mut().use_now(path) {
+        if !remote::is_away(&path) && self.change_settings(|s| s.use_now(path)) {
             self.load_places();
-            self.save_soon();
         }
     }
 
     fn forget(&self, i: usize) {
         let Some(path) = self.places.borrow().get(i).cloned() else { return };
-        self.settings.borrow_mut().used.retain(|p| *p != path);
+        self.change_settings(|s| s.used.retain(|p| *p != path));
         self.load_places();
-        self.save_soon();
     }
 
     fn move_place(&self, i: usize, pick: bool) {
@@ -299,12 +299,11 @@ impl App {
                 return;
             }
             on_ui_thread(move |app| {
-                let mut settings = app.settings.borrow_mut();
-                settings.moved.retain(|(n, _)| *n != name);
-                settings.moved.extend(folder.map(|folder| (name, folder)));
-                drop(settings);
+                app.change_settings(|s| {
+                    s.moved.retain(|(n, _)| *n != name);
+                    s.moved.extend(folder.map(|folder| (name, folder)));
+                });
                 app.load_places();
-                app.save_soon();
             });
         });
     }
@@ -314,9 +313,8 @@ impl App {
         match () {
             () if place.path.is_empty() => {
                 let here = self.pane().path();
-                self.settings.borrow_mut().pins.push(here);
+                self.change_settings(|s| s.pins.push(here));
                 self.load_places();
-                self.save_soon();
             }
             () if place.file => {
                 actions::open(&path.to_string_lossy());
@@ -328,30 +326,27 @@ impl App {
     }
 
     fn fold(&self, group: &str) {
-        let mut settings = self.settings.borrow_mut();
-        let was = settings.folded.len();
-        settings.folded.retain(|g| g != group);
-        if settings.folded.len() == was {
-            settings.folded.push(group.into());
-        }
-        let folded = settings.folded.len() > was;
-        drop(settings);
         let places = self.ui.get_places();
+        let folded = !places.iter().any(|p| p.group == group && p.folded);
+        self.change_settings(|s| {
+            s.folded.retain(|g| g != group);
+            if folded {
+                s.folded.push(group.into());
+            }
+        });
         for (i, mut place) in places.iter().enumerate().filter(|(_, p)| p.group == group) {
             place.folded = folded;
             places.set_row_data(i, place);
         }
-        self.save_soon();
     }
 
     fn unpin(&self, i: usize) {
         let Some(path) = self.places.borrow().get(i).cloned() else { return };
-        if places::is_bin(&path) {
-            self.settings.borrow_mut().no_bin = true;
-        }
-        self.settings.borrow_mut().pins.retain(|p| *p != path);
+        self.change_settings(|s| {
+            s.no_bin |= places::is_bin(&path);
+            s.pins.retain(|p| *p != path);
+        });
         self.load_places();
-        self.save_soon();
     }
 
     fn command(&self, name: &str) {
@@ -431,9 +426,8 @@ impl App {
             "sort-added" => self.pane().sort_by(3),
             "pin" => self.pin(),
             "pin-bin" => {
-                self.settings.borrow_mut().no_bin = false;
+                self.change_settings(|s| s.no_bin = false);
                 self.load_places();
-                self.save_soon();
             }
             "play" => self.play_or_pause(),
             "next-page" => self.turn_page(1),
@@ -856,7 +850,6 @@ fn build(settings: Settings, folder: Option<PathBuf>) -> Result<Rc<App>, slint::
         places: RefCell::default(),
         files: Default::default(),
         drives: Default::default(),
-        recent: RefCell::new(settings.recent.clone()),
         palette: RefCell::default(),
         phones: RefCell::default(),
         player: RefCell::default(),
