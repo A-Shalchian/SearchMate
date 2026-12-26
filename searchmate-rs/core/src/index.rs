@@ -51,16 +51,22 @@ pub fn default_roots() -> Vec<PathBuf> {
     if let Ok(v) = std::env::var("SEARCHMATE_ROOTS") {
         return v.split(';').filter(|s| !s.is_empty()).map(PathBuf::from).collect();
     }
-    crate::places::folders().into_iter().map(|(_, path)| path).filter(|p| p.exists()).collect()
+    usual_folders().into_iter().filter(|p| p.exists()).collect()
+}
+
+fn usual_folders() -> Vec<PathBuf> {
+    crate::places::folders().into_iter().map(|(_, path)| path).collect()
 }
 
 /// The folders to search, and the ones to watch. Those that are not there now are only watched.
 fn roots_from(config: &Config) -> (Vec<PathBuf>, Vec<PathBuf>) {
-    let own = if std::env::var_os("SEARCHMATE_ROOTS").is_some() { &[] } else { &config.paths[..] };
+    if std::env::var_os("SEARCHMATE_ROOTS").is_some() {
+        return (default_roots(), default_roots());
+    }
+    let own = &config.paths[..];
     let here: Vec<PathBuf> = own.iter().filter(|p| p.exists()).cloned().collect();
     if here.is_empty() {
-        let usual = default_roots();
-        return (usual.clone(), [&usual[..], own].concat());
+        return (default_roots(), [&usual_folders()[..], own].concat());
     }
     (here, own.to_vec())
 }
