@@ -401,15 +401,24 @@ impl App {
     pub fn create_shortcuts(&self) {
         let (paths, side) = (self.pane().selected_paths(), self.pane().side);
         std::thread::spawn(move || {
-            let made: Result<Vec<PathBuf>, _> = paths.iter().map(|p| verbs::create_shortcut(p)).collect();
-            on_ui_thread(move |app| match made {
-                Ok(made) => {
-                    if let Some(first) = made.first() {
-                        app.panes[side].after_change(Reveal::Names(vec![name_of(first)]), "");
-                    }
-                    app.remember(Undo::Create(made));
+            let (mut made, mut failed) = (Vec::new(), Vec::new());
+            for path in &paths {
+                match verbs::create_shortcut(path) {
+                    Ok(link) => made.push(link),
+                    Err(e) => failed.push(format!("Can't make a shortcut to {}. {e}", name_of(path))),
                 }
-                Err(e) => app.panes[side].note(format!("Can't make a shortcut here. {e}")),
+            }
+            on_ui_thread(move |app| {
+                let said = match failed.len() {
+                    0 => String::new(),
+                    1 => failed.remove(0),
+                    n => format!("{} {} more failed.", failed[0], n - 1),
+                };
+                if made.is_empty() {
+                    return app.panes[side].note(said);
+                }
+                app.panes[side].after_change(Reveal::Names(made.iter().map(|p| name_of(p)).collect()), &said);
+                app.remember(Undo::Create(made));
             });
         });
     }
