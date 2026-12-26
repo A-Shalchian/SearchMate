@@ -16,6 +16,8 @@ pub enum Kind {
     NewerLeft,
     NewerRight,
     Different,
+    /// At least one side can't be read, so it is not known what is missing.
+    Unread,
 }
 
 #[derive(Debug, PartialEq, Clone)]
@@ -34,16 +36,19 @@ pub fn folders(left: &Path, right: &Path, cancel: &AtomicBool) -> std::io::Resul
     Ok(found)
 }
 
-fn list(dir: &Path) -> BTreeMap<String, (PathBuf, Metadata)> {
-    let entries = std::fs::read_dir(dir).into_iter().flatten().flatten();
-    entries.filter_map(|e| Some((e.file_name().to_string_lossy().to_lowercase(), (e.file_name().into(), e.metadata().ok()?)))).collect()
+fn list(dir: &Path) -> std::io::Result<BTreeMap<String, (PathBuf, Metadata)>> {
+    std::fs::read_dir(dir)?
+        .map(|entry| entry.and_then(|e| Ok((e.file_name().to_string_lossy().to_lowercase(), (e.file_name().into(), e.metadata()?)))))
+        .collect()
 }
 
 fn walk(left: &Path, right: &Path, at: &Path, cancel: &AtomicBool, out: &mut Vec<Difference>) {
     if cancel.load(Relaxed) {
         return;
     }
-    let (a, mut b) = (list(&left.join(at)), list(&right.join(at)));
+    let (Ok(a), Ok(mut b)) = (list(&left.join(at)), list(&right.join(at))) else {
+        return out.push(Difference { path: at.into(), kind: Kind::Unread, is_dir: true });
+    };
     let mut both = Vec::new();
     for (key, (name, meta)) in a {
         match b.remove(&key) {

@@ -178,6 +178,14 @@ mod finding {
         let both = Path::new("both").join("extra.txt");
         assert_eq!(found, [(both.as_path(), Kind::OnlyRight), (Path::new("new"), Kind::OnlyLeft), (Path::new("old.txt"), Kind::NewerLeft)]);
         assert!(compare::folders(&a, &dir.join("missing"), &AtomicBool::new(false)).is_err());
+
+        let deny = std::process::Command::new("icacls").arg(b.join("BOTH")).args(["/deny", "*S-1-1-0:(RD)"]).output().unwrap();
+        assert!(deny.status.success());
+        let found = compare::folders(&a, &b, &AtomicBool::new(false)).unwrap();
+        let undo = std::process::Command::new("icacls").arg(b.join("BOTH")).args(["/remove:d", "*S-1-1-0"]).output().unwrap();
+        assert!(undo.status.success());
+        let inside: Vec<_> = found.iter().filter(|d| d.path.starts_with("both")).map(|d| (d.path.as_path(), d.kind)).collect();
+        assert_eq!(inside, [(Path::new("both"), Kind::Unread)]);
         fs::remove_dir_all(dir).unwrap();
     }
 

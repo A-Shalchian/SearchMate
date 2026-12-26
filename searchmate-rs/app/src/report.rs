@@ -154,6 +154,7 @@ impl App {
             ("Newer on the left", Kind::NewerLeft),
             ("Newer on the right", Kind::NewerRight),
             ("Different, with the same date", Kind::Different),
+            ("Can't be read, so not compared", Kind::Unread),
         ];
         let (mut lines, mut rows) = (Vec::new(), Vec::new());
         for (g, (title, kind)) in parts.into_iter().enumerate() {
