@@ -3,7 +3,23 @@
   WinShell::SetLnkAUMI "${link}" "com.searchmate.explorer"
 !macroend
 
+; Removers of older versions delete the whole folder, also files of the user that are in it. This one takes their place.
+!macro replaceOldRemover root
+  ReadRegStr $R2 ${root} "${INSTALL_REGISTRY_KEY}" InstallLocation
+  ${If} $R2 != ""
+  ${AndIf} ${FileExists} "$R2\${UNINSTALL_FILENAME}"
+    File "/oname=$R2\${UNINSTALL_FILENAME}" "${UNINSTALLER_OUT_FILE}"
+  ${EndIf}
+!macroend
+
 !macro customInit
+  !ifndef BUILD_UNINSTALLER
+    ; An install for all users goes on in a second program with more rights, and that one skips customCheckAppRunning.
+    ${If} ${UAC_IsInnerInstance}
+      !insertmacro replaceOldRemover HKLM
+      !insertmacro replaceOldRemover HKCU
+    ${EndIf}
+  !endif
   ; The first test versions had the file explorer in a program of its own.
   nsExec::Exec 'taskkill /im SearchMateExplorer.exe'
   Pop $0
@@ -18,6 +34,62 @@
   ${If} ${FileExists} "$0"
     !insertmacro explorerShortcut "$0"
   ${EndIf}
+!macroend
+
+!macro customRemoveFiles
+  SetOutPath $TEMP
+  StrCpy $R1 0
+  ${Do}
+    ClearErrors
+    Delete "$INSTDIR\${APP_EXECUTABLE_FILENAME}"
+    ${IfNot} ${Errors}
+      ${ExitDo}
+    ${EndIf}
+    IntOp $R1 $R1 + 1
+    ${If} $R1 > 10
+      Abort "SearchMate is still open, so nothing was removed."
+    ${EndIf}
+    Sleep 500
+  ${Loop}
+  ${If} ${FileExists} "$INSTDIR\SearchMate License.txt"
+    Delete "$INSTDIR\SearchMate License.txt"
+  ${Else}
+    ; The name in version 1.5.0. Later on, a file with this name belongs to the user.
+    Delete "$INSTDIR\LICENSE.txt"
+  ${EndIf}
+  ${If} ${FileExists} "$INSTDIR\resources\app.asar"
+    ; Version 1.4 and older.
+    RMDir /r "$INSTDIR\resources"
+    RMDir /r "$INSTDIR\locales"
+    Delete "$INSTDIR\chrome_100_percent.pak"
+    Delete "$INSTDIR\chrome_200_percent.pak"
+    Delete "$INSTDIR\resources.pak"
+    Delete "$INSTDIR\LICENSE.electron.txt"
+    Delete "$INSTDIR\LICENSES.chromium.html"
+    Delete "$INSTDIR\d3dcompiler_47.dll"
+    Delete "$INSTDIR\ffmpeg.dll"
+    Delete "$INSTDIR\icudtl.dat"
+    Delete "$INSTDIR\libEGL.dll"
+    Delete "$INSTDIR\libGLESv2.dll"
+    Delete "$INSTDIR\snapshot_blob.bin"
+    Delete "$INSTDIR\v8_context_snapshot.bin"
+    Delete "$INSTDIR\vk_swiftshader.dll"
+    Delete "$INSTDIR\vk_swiftshader_icd.json"
+    Delete "$INSTDIR\vulkan-1.dll"
+  ${EndIf}
+  Delete "$INSTDIR\${UNINSTALL_FILENAME}"
+  RMDir "$INSTDIR"
+!macroend
+
+!include "getProcessInfo.nsh"
+Var pid
+
+; Runs just before the old version is removed.
+!macro customCheckAppRunning
+  !insertmacro _CHECK_APP_RUNNING
+  !ifndef BUILD_UNINSTALLER
+    !insertmacro replaceOldRemover SHELL_CONTEXT
+  !endif
 !macroend
 
 !macro customUnInstall
