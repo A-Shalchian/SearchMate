@@ -2,6 +2,7 @@
 //! separate short-lived process: a faulty add-on can't take the explorer down with it.
 
 use crate::shell::wide;
+use crate::working::Working;
 use std::cell::RefCell;
 use std::io::{BufRead, Write};
 use std::path::PathBuf;
@@ -17,7 +18,7 @@ use windows::Win32::UI::Shell::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     AllowSetForegroundWindow, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DispatchMessageW,
-    EnumWindows, GetCursorPos, GetWindowThreadProcessId, HMENU, IsWindowVisible, MSG, PM_REMOVE, PeekMessageW, RegisterClassW,
+    EnumWindows, GetClassNameW, GetCursorPos, GetWindowThreadProcessId, HMENU, IsWindowVisible, MSG, PM_REMOVE, PeekMessageW, RegisterClassW,
     SW_SHOWNORMAL, SetForegroundWindow, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenuEx, TranslateMessage,
     WM_DRAWITEM, WM_INITMENUPOPUP, WM_MEASUREITEM, WM_MENUCHAR, WNDCLASSW, WS_EX_TOOLWINDOW, WS_POPUP,
 };
@@ -90,7 +91,9 @@ unsafe fn show(paths: &[PathBuf], x: i32, y: i32, is_dark: bool) -> Result<()> {
         MENU.set(menu.cast().ok());
         let _ = SetForegroundWindow(window);
         let chosen = TrackPopupMenuEx(popup, (TPM_RETURNCMD | TPM_RIGHTBUTTON).0, x, y, window, None);
+        let mut working = None;
         if chosen.0 > 0 {
+            working = Some(Working::start());
             invoke(&menu, chosen.0 as usize - FIRST as usize, paths, window, x, y)?;
         }
         MENU.set(None);
@@ -99,7 +102,7 @@ unsafe fn show(paths: &[PathBuf], x: i32, y: i32, is_dark: bool) -> Result<()> {
         let _ = OleFlushClipboard();
         SHSetInstanceExplorer(None::<&IUnknown>);
         drop(keep);
-        wait_for_windows(&users);
+        wait_for_windows(&users, working);
     }
     Ok(())
 }
@@ -120,7 +123,6 @@ unsafe fn invoke(menu: &IContextMenu, id: usize, paths: &[PathBuf], window: HWND
         ptInvoke: POINT { x, y },
         ..Default::default()
     };
-    let _working = crate::working::Working::start();
     unsafe { menu.InvokeCommand(&info as *const _ as *const CMINVOKECOMMANDINFO) }
 }
 
@@ -135,9 +137,18 @@ unsafe extern "system" fn window_proc(window: HWND, message: u32, w: WPARAM, l: 
     unsafe { DefWindowProcW(window, message, w, l) }
 }
 
-unsafe fn wait_for_windows(users: &i32) {
+/// How many windows of this process can be seen, and whether one of them shows Windows copying files.
+#[derive(Default)]
+struct Open {
+    all: u32,
+    copying: bool,
+}
+
+/// Windows copies on another thread and goes on after the menu command has returned.
+unsafe fn wait_for_windows(users: &i32, mut working: Option<Working>) {
     const GRACE: Duration = Duration::from_millis(1500);
     let mut quiet_since = Instant::now();
+    let mut copied_at = Instant::now();
     while quiet_since.elapsed() < GRACE {
         unsafe {
             let mut message = MSG::default();
@@ -145,10 +156,18 @@ unsafe fn wait_for_windows(users: &i32) {
                 let _ = TranslateMessage(&message);
                 DispatchMessageW(&message);
             }
-            let mut visible = 0u32;
-            let _ = EnumWindows(Some(count_visible), LPARAM(&mut visible as *mut u32 as isize));
-            if visible > 0 || std::ptr::read_volatile(users) > 0 {
+            let mut open = Open::default();
+            let _ = EnumWindows(Some(count_visible), LPARAM(&mut open as *mut Open as isize));
+            let used = std::ptr::read_volatile(users) > 0;
+            if open.all > 0 || used {
                 quiet_since = Instant::now();
+            }
+            // A properties window can stay open for hours, and an update should not wait for that.
+            if open.copying || (used && open.all == 0) {
+                copied_at = Instant::now();
+                working.get_or_insert_with(Working::start);
+            } else if copied_at.elapsed() >= GRACE {
+                working = None;
             }
         }
         std::thread::sleep(Duration::from_millis(30));
@@ -160,7 +179,11 @@ unsafe extern "system" fn count_visible(window: HWND, count: LPARAM) -> BOOL {
         let mut pid = 0;
         GetWindowThreadProcessId(window, Some(&mut pid));
         if pid == GetCurrentProcessId() && IsWindowVisible(window).as_bool() {
-            *(count.0 as *mut u32) += 1;
+            let open = &mut *(count.0 as *mut Open);
+            open.all += 1;
+            let mut class = [0u16; 32];
+            let length = GetClassNameW(window, &mut class) as usize;
+            open.copying |= String::from_utf16_lossy(&class[..length]) == "OperationStatusWindow";
         }
     }
     true.into()
