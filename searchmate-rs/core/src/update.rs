@@ -42,7 +42,9 @@ pub fn install(update: &Update, on_wait: impl FnOnce()) -> io::Result<()> {
     let file: PathBuf = dir.join(&update.file);
     std::fs::write(&file, data)?;
     crate::working::wait_for_all(on_wait);
-    Command::new(file).args(["--updated", "/S", "--force-run"]).spawn().map(drop)
+    Command::new(file).args(["--updated", "/S", "--force-run"]).spawn()?;
+    crate::toast::clear();
+    Ok(())
 }
 
 fn parse(text: &str) -> Option<Update> {

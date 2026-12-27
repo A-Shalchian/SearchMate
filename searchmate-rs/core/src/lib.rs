@@ -35,6 +35,7 @@ pub mod sizes;
 pub mod space;
 pub mod system;
 pub mod tags;
+pub mod toast;
 pub mod tray;
 pub mod unpack;
 pub mod update;

@@ -68,14 +68,15 @@ fn update_text(text: &str, enabled: bool) {
     });
 }
 
-/// The tray menu keeps offering the update, so one notification for each version is enough.
+/// Pops up once for each version. After a restart it only goes back into the notification list, where a click still works.
 fn tell_once(version: &str) {
-    if single::is_test_copy() || config::load().update_shown == version {
+    if single::is_test_copy() || FOUND.with_borrow(|f| f.as_ref().is_some_and(|f| f.version == version)) {
         return;
     }
+    let again = config::load().update_shown == version;
     let title = format!("SearchMate {version} is ready");
     let text = "Click here to install it. SearchMate closes for a moment and opens again.";
-    if TRAY.with_borrow(|tray| tray.as_ref().is_some_and(|t| t.notify(&title, text))) {
+    if TRAY.with_borrow(|tray| tray.as_ref().is_some_and(|t| t.notify(&title, text, again))) && !again {
         let _ = config::note("updateShown", version.into());
     }
 }

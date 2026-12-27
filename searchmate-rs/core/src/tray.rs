@@ -49,8 +49,15 @@ impl Tray {
     }
 
     /// Shows a Windows notification. A click on it sends `TrayCommand::Update`. False when Windows would not take it.
-    pub fn notify(&self, title: &str, text: &str) -> bool {
-        notify(&self.icon, title, text)
+    /// With `quietly` it only goes into the notification list.
+    pub fn notify(&self, title: &str, text: &str, quietly: bool) -> bool {
+        crate::toast::show(title, text, quietly, notice_clicked).is_ok() || (!quietly && notify(&self.icon, title, text))
+    }
+}
+
+fn notice_clicked() {
+    if let Some(clicked) = NOTICE_CLICKED.get() {
+        clicked();
     }
 }
 
@@ -80,9 +87,7 @@ fn copy_text(to: &mut [u16], text: &str) {
 
 unsafe extern "system" fn on_message(window: HWND, message: u32, w: WPARAM, l: LPARAM, _: usize, _: usize) -> LRESULT {
     if message == ICON_MESSAGE && l as u32 == NIN_BALLOONUSERCLICK {
-        if let Some(clicked) = NOTICE_CLICKED.get() {
-            clicked();
-        }
+        notice_clicked();
     }
     unsafe { DefSubclassProc(window, message, w, l) }
 }
