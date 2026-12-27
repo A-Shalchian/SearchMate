@@ -3,7 +3,7 @@ resolver = "2"
 members = ["core", "app", "app-egui"]
 
 [workspace.package]
-version = "1.5.0"
+version = "1.5.1"
 
 [profile.release]
 opt-level = 3

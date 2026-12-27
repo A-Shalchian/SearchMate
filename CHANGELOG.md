@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.5.1 (December 2026)
+
+- Setup no longer crashes on some first installs. It used to close without a word and install nothing.
+- Setup, updates and uninstalling remove only the files of SearchMate. Your own files in the same folder stay.
+- Setup waits while SearchMate copies or moves files.
+- The update notification stays in the Windows notification list when Do Not Disturb is on.
+- A typo in the settings file no longer resets your settings. The settings window tells you about it.
+- Two windows that save a setting at the same moment both keep it.
+- Adding a search folder no longer drops one on a drive that is not plugged in.
+- Files with a dot or a space at the end of their name now get a message where Windows can't open them.
+
 ## 1.5.0 (December 2026)
 
 SearchMate is rewritten in Rust, and it now comes with its own file explorer.
