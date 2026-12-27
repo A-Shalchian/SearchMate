@@ -1,4 +1,5 @@
 use searchmate_core::tray::{self, Tray, TrayCommand};
+use searchmate_core::fileops::ODD_NAME;
 use searchmate_core::update::{self, Update};
 use searchmate_core::{actions::Action, config, file_badge, glass, handover, hotkey, idle, metrics, shell, search_query, share, single, system, win_e, Hit, IndexHandle};
 use crate::look::{self, Look};
@@ -380,7 +381,9 @@ fn activate(ui: &SearchWindow, i: i32, action: Action) {
     if let Some(path) = path_at(i) {
         config::remember_search(&query);
         let action = if path.starts_with(apps::FOLDER) { Action::Open } else { action };
-        action.run(&path);
+        if !action.run(&path) {
+            return ui.set_note(ODD_NAME.into());
+        }
     }
     hide(ui);
 }

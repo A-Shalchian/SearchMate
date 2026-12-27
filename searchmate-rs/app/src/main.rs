@@ -458,13 +458,17 @@ impl App {
             "terminal" | "vscode" => {
                 let path = pane.selected().and_then(|row| pane.rows.path(row)).unwrap_or_else(|| pane.path());
                 let path = path.to_string_lossy();
-                if name == "terminal" { actions::open_terminal(&path) } else { actions::open_in_vscode(&path) }
+                if !(if name == "terminal" { actions::open_terminal(&path) } else { actions::open_in_vscode(&path) }) {
+                    pane.note(fileops::ODD_NAME);
+                }
             }
             "bulk-close" => self.close_bulk(),
             "bulk-apply" => self.apply_bulk(),
             "windows-menu" => {
                 let paths = pane.selected_paths();
-                if !paths.is_empty() && winmenu::open(&paths).is_err() {
+                if paths.iter().any(|p| fileops::misread(p)) {
+                    pane.note(fileops::ODD_NAME);
+                } else if !paths.is_empty() && winmenu::open(&paths).is_err() {
                     pane.note("Can't open the Windows menu");
                 }
             }

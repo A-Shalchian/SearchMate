@@ -46,13 +46,15 @@ pub fn show_in_explorer(path: &str) {
     let _ = Command::new("explorer").arg(format!("/select,{path}")).spawn();
 }
 
-pub fn open_in_vscode(path: &str) {
+/// False when Windows would open another file.
+pub fn open_in_vscode(path: &str) -> bool {
     if misread(Path::new(path)) {
-        return;
+        return false;
     }
     if let Some(code) = std::env::var_os("PATH").and_then(|folders| find(&folders, &["code.exe", "code.cmd"])) {
         let _ = Command::new(code).arg(path).creation_flags(CREATE_NO_WINDOW).spawn();
     }
+    true
 }
 
 /// Gives the full path of a program. By name alone, `cmd` would first take one from the current folder.
@@ -61,11 +63,12 @@ fn find(folders: &OsStr, names: &[&str]) -> Option<PathBuf> {
     folders.flat_map(|f| names.iter().map(move |n| f.join(n))).find(|p| p.is_file())
 }
 
-pub fn open_terminal(path: &str) {
+/// False when Windows would open another folder.
+pub fn open_terminal(path: &str) -> bool {
     let p = Path::new(path);
     let dir = if p.is_dir() { p } else { p.parent().unwrap_or(p) };
     if misread(dir) {
-        return;
+        return false;
     }
     // A plain semicolon starts a second command there.
     let wt = Command::new("wt").arg("-d").arg(dir.to_string_lossy().replace(';', "\\;")).spawn();
@@ -74,6 +77,7 @@ pub fn open_terminal(path: &str) {
         let system = std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into());
         let _ = Command::new(Path::new(&system).join("System32\\cmd.exe")).current_dir(dir).creation_flags(CREATE_NEW_CONSOLE).spawn();
     }
+    true
 }
 
 pub fn copy_path(path: &str) {
@@ -100,13 +104,20 @@ impl Action {
         }
     }
 
-    pub fn run(&self, path: &str) {
+    /// False when Windows can't do it with such a name.
+    pub fn run(&self, path: &str) -> bool {
         match self {
-            Action::Open => drop(open(path)),
-            Action::Explorer => show(path),
+            Action::Open => open(path),
+            Action::Explorer => {
+                show(path);
+                true
+            }
             Action::VsCode => open_in_vscode(path),
             Action::Terminal => open_terminal(path),
-            Action::Copy => copy_path(path),
+            Action::Copy => {
+                copy_path(path);
+                true
+            }
         }
     }
 }
