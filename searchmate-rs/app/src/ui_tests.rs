@@ -408,7 +408,7 @@ fn browse_tabs_search_and_sleep() {
         assert!(places()[0].group == "Pinned" && places()[0].path.is_empty(), "an empty Pinned group says how to fill it");
         let spot = |group: &str| places().iter().position(|p| p.group == group);
         assert!(spot("Folders") < spot("Recent"), "folders stay in place while Recent changes");
-        assert_eq!(places()[spot("Recent").unwrap()].path, r.to_string_lossy().as_ref());
+        until("this folder is the first in Recent", || places()[spot("Recent").unwrap()].path == r.to_string_lossy().as_ref()).await;
         let documents = places().iter().position(|p| p.label == "Documents").unwrap();
         a.settings.borrow_mut().moved.push(("Documents".into(), r.join("beta")));
         a.load_places();
