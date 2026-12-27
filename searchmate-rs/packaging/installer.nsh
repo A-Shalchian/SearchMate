@@ -109,6 +109,9 @@ Var pid
 
 ; Runs just before the old version is removed.
 !macro customCheckAppRunning
+  ; With PowerShell it would close every program in the folder. Without, it goes by the name of ours.
+  Var /GLOBAL IsPowerShellAvailable
+  StrCpy $IsPowerShellAvailable 1
   !insertmacro waitForFileWork
   !insertmacro _CHECK_APP_RUNNING
   !ifndef BUILD_UNINSTALLER
