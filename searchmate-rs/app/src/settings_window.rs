@@ -244,7 +244,10 @@ fn update_clicked() {
             let _ = slint::invoke_from_event_loop(move || match done {
                 Ok(()) => drop(slint::quit_event_loop()),
                 Err(e) if e.kind() == std::io::ErrorKind::ResourceBusy => say(e.to_string(), "Try again"),
-                Err(e) => say(format!("Update failed. {e}"), "Try again"),
+                Err(e) => {
+                    FOUND.set(None);
+                    say(format!("Update failed. {e}"), "Try again");
+                }
             });
         });
         return;

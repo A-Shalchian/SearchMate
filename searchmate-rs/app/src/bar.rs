@@ -106,7 +106,11 @@ fn update_clicked() {
         let _ = slint::invoke_from_event_loop(move || match done {
             Ok(()) => drop(slint::quit_event_loop()),
             Err(e) if e.kind() == std::io::ErrorKind::ResourceBusy => update_text(&e.to_string(), true),
-            Err(e) => update_text(&format!("Update failed: {e}"), true),
+            Err(e) => {
+                // A newer version can be out by now, and the file of this one is gone then.
+                FOUND.set(None);
+                update_text(&format!("Update failed: {e}"), true);
+            }
         });
     });
 }
