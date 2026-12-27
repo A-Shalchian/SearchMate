@@ -142,7 +142,7 @@ fn shown(i: i32, list: fn(&SettingsWindow) -> ModelRc<SharedString>) -> Option<S
 }
 
 fn folders(config: &Config) -> Vec<PathBuf> {
-    if config.paths.is_empty() { index::default_roots() } else { config.paths.clone() }
+    if config.paths.is_empty() { index::usual_folders() } else { config.paths.clone() }
 }
 
 fn save(key: &str, value: Value) {

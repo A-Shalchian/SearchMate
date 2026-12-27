@@ -54,7 +54,11 @@ pub fn default_roots() -> Vec<PathBuf> {
     usual_folders().into_iter().filter(|p| p.exists()).collect()
 }
 
-fn usual_folders() -> Vec<PathBuf> {
+/// Also those on a drive that is not there now.
+pub fn usual_folders() -> Vec<PathBuf> {
+    if std::env::var_os("SEARCHMATE_ROOTS").is_some() {
+        return default_roots();
+    }
     crate::places::folders().into_iter().map(|(_, path)| path).collect()
 }
 
