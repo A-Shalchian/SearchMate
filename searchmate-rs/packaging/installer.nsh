@@ -84,8 +84,32 @@
 !include "getProcessInfo.nsh"
 Var pid
 
+; SearchMate has this event while it copies or moves files. Closing it then would leave half a file behind.
+!macro waitForFileWork
+  StrCpy $R1 0
+  ${Do}
+    System::Call 'kernel32::OpenEvent(i 0x100000, i 0, t "Local\SearchMate.Working") p.R2'
+    ${If} $R2 P= 0
+      ${ExitDo}
+    ${EndIf}
+    System::Call 'kernel32::CloseHandle(p R2)'
+    IntOp $R1 $R1 + 1
+    ${If} ${Silent}
+      ${If} $R1 > 3600
+        SetErrorLevel 2
+        Quit
+      ${EndIf}
+      Sleep 500
+    ${Else}
+      MessageBox MB_RETRYCANCEL|MB_ICONINFORMATION "SearchMate is still working on files. Try again when it is done." IDRETRY +2
+      Quit
+    ${EndIf}
+  ${Loop}
+!macroend
+
 ; Runs just before the old version is removed.
 !macro customCheckAppRunning
+  !insertmacro waitForFileWork
   !insertmacro _CHECK_APP_RUNNING
   !ifndef BUILD_UNINSTALLER
     !insertmacro replaceOldRemover SHELL_CONTEXT
