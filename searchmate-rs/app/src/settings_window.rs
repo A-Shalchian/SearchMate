@@ -157,7 +157,13 @@ fn say(done: std::io::Result<()>) {
 }
 
 fn refresh(ui: &SettingsWindow) {
-    let config = config::load();
+    const MISTAKE: &str = "There is a mistake in the settings file, so you see the usual settings. If you change one here, a new file is made and the old one is kept as config-damaged.json.";
+    let config = config::try_load();
+    let is_wrong = config.as_ref().is_err_and(|e| e.kind() == std::io::ErrorKind::InvalidData);
+    if is_wrong || ui.get_problem() == MISTAKE {
+        ui.set_problem(if is_wrong { MISTAKE } else { "" }.into());
+    }
+    let config = config.unwrap_or_default();
     let list = |all: Vec<String>| ModelRc::new(VecModel::from(all.into_iter().map(SharedString::from).collect::<Vec<_>>()));
     ui.set_hotkey(config.hotkey.replace("Control", "Ctrl").replace("Super", "Win").as_str().into());
     ui.set_folders(list(folders(&config).iter().map(|p| p.to_string_lossy().into_owned()).collect()));

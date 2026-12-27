@@ -75,7 +75,7 @@ fn tell_once(version: &str) {
     let title = format!("SearchMate {version} is ready");
     let text = "Click here to install it. SearchMate closes for a moment and opens again.";
     if TRAY.with_borrow(|tray| tray.as_ref().is_some_and(|t| t.notify(&title, text))) {
-        let _ = config::set("updateShown", version.into());
+        let _ = config::note("updateShown", version.into());
     }
 }
 
@@ -499,7 +499,7 @@ pub fn run(hidden: bool) -> Result<(), slint::PlatformError> {
     ui.on_toggle_preview(move || {
         if let Some(ui) = weak.upgrade() {
             let open = !ui.get_preview_open();
-            let _ = config::set("preview", open.into());
+            let _ = config::note("preview", open.into());
             set_preview(&ui, open);
         }
     });

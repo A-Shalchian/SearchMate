@@ -1,4 +1,5 @@
 use serde_json::{Map, Value, json};
+use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -94,8 +95,20 @@ fn damaged(file: &Path) -> PathBuf {
 }
 
 pub fn load() -> Config {
-    let text = dir().and_then(|dir| read_text(&dir.join("config.json")).ok().flatten());
-    text.map(|text| parse(&text)).unwrap_or_default()
+    try_load().unwrap_or_default()
+}
+
+/// Fails with `InvalidData` when there is a mistake in the file.
+pub fn try_load() -> io::Result<Config> {
+    let text = dir().map_or(Ok(None), |dir| read_text(&dir.join("config.json")))?;
+    let Some(text) = text else { return Ok(Config::default()) };
+    serde_json::from_str::<Map<String, Value>>(&text).map_err(mistake)?;
+    Ok(parse(&text))
+}
+
+/// serde calls an empty or cut off file something else.
+fn mistake(e: serde_json::Error) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, e)
 }
 
 /// Changes one setting and leaves the rest of the file alone.
@@ -103,18 +116,28 @@ pub fn set(key: &str, value: Value) -> std::io::Result<()> {
     change(key, |_| Some(value))
 }
 
-/// Makes the new value out of what is in the file now, and changes nothing when that can't be read.
-pub fn change(key: &str, make: impl FnOnce(Config) -> Option<Value>) -> std::io::Result<()> {
-    change_in(&dir().ok_or_else(|| std::io::Error::other("There is no settings folder"))?, key, make)
+/// The same for things the app saves by itself. It leaves a file with a mistake in it to the user.
+pub fn note(key: &str, value: Value) -> io::Result<()> {
+    change_in(&folder()?, key, false, |_| Some(value))
 }
 
-fn change_in(folder: &Path, key: &str, make: impl FnOnce(Config) -> Option<Value>) -> std::io::Result<()> {
+fn folder() -> io::Result<PathBuf> {
+    dir().ok_or_else(|| io::Error::other("There is no settings folder"))
+}
+
+/// Makes the new value out of what is in the file now, and changes nothing when that can't be read.
+pub fn change(key: &str, make: impl FnOnce(Config) -> Option<Value>) -> std::io::Result<()> {
+    change_in(&folder()?, key, true, make)
+}
+
+fn change_in(folder: &Path, key: &str, may_replace: bool, make: impl FnOnce(Config) -> Option<Value>) -> std::io::Result<()> {
     std::fs::create_dir_all(folder)?;
     let file = folder.join("config.json");
     let text = read_text(&file)?;
     let Some(value) = make(parse(text.as_deref().unwrap_or_default())) else { return Ok(()) };
     let mut all = match text.map(|text| serde_json::from_str::<Map<String, Value>>(&text)) {
         Some(Ok(all)) => all,
+        Some(Err(e)) if !may_replace => return Err(mistake(e)),
         Some(Err(_)) => {
             std::fs::copy(&file, damaged(&file))?;
             Map::new()
@@ -129,7 +152,8 @@ fn change_in(folder: &Path, key: &str, make: impl FnOnce(Config) -> Option<Value
 
 pub fn remember_search(text: &str) {
     let text = text.trim();
-    let _ = change("recentSearches", |now| {
+    let Ok(folder) = folder() else { return };
+    let _ = change_in(&folder, "recentSearches", false, |now| {
         let skip = !now.remember || text.chars().count() < 2 || now.recent.first().is_some_and(|r| r == text);
         (!skip).then(|| json!(with_recent(now.recent, text)))
     });
@@ -197,23 +221,31 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("sm-config-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let (file, backup) = (dir.join("config.json"), dir.join("config-damaged.json"));
-        change_in(&dir, "theme", |_| Some(json!("dark"))).unwrap();
+        change_in(&dir, "theme", true, |_| Some(json!("dark"))).unwrap();
         let held = std::fs::OpenOptions::new().read(true).share_mode(4).open(&file).unwrap();
-        assert!(change_in(&dir, "color", |_| Some(json!("blue"))).is_err());
-        assert!(change_in(&dir, "excludePatterns", |_| panic!("nothing is known here")).is_err());
+        assert!(change_in(&dir, "color", true, |_| Some(json!("blue"))).is_err());
+        assert!(change_in(&dir, "excludePatterns", true, |_| panic!("nothing is known here")).is_err());
         drop(held);
-        change_in(&dir, "color", |_| Some(json!("blue"))).unwrap();
+        change_in(&dir, "color", true, |_| Some(json!("blue"))).unwrap();
         let now = parse(&read_text(&file).unwrap().unwrap());
         assert_eq!((now.theme, COLORS[now.color], backup.exists()), (Theme::Dark, "blue", false));
 
         let old: Vec<u8> = "\u{feff}{\"theme\":\"dark\"}".encode_utf16().flat_map(u16::to_le_bytes).collect();
         std::fs::write(&file, &old).unwrap();
-        change_in(&dir, "color", |_| Some(json!("rose"))).unwrap();
+        change_in(&dir, "color", true, |_| Some(json!("rose"))).unwrap();
         assert_eq!(std::fs::read(&backup).unwrap(), old);
         assert_eq!(read_text(&dir.join("none")).unwrap(), None);
 
         std::fs::write(&file, "\u{feff}{\"theme\":\"light\"}").unwrap();
         assert_eq!(parse(&read_text(&file).unwrap().unwrap()).theme, Theme::Light);
+
+        for typo in ["", "{\"theme\":", "{\"theme\":\"dark\",}"] {
+            std::fs::write(&file, typo).unwrap();
+            let refused = change_in(&dir, "recentSearches", false, |_| Some(json!(["x"]))).unwrap_err();
+            assert_eq!((refused.kind(), &std::fs::read_to_string(&file).unwrap()[..]), (io::ErrorKind::InvalidData, typo));
+        }
+        change_in(&dir, "color", true, |_| Some(json!("rose"))).unwrap();
+        assert_eq!(std::fs::read_to_string(&backup).unwrap(), "{\"theme\":\"dark\",}");
         std::fs::remove_dir_all(dir).unwrap();
     }
 }
