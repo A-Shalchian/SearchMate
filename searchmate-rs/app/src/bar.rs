@@ -210,7 +210,19 @@ fn place(ui: &SearchWindow) {
 
 /// Another window or an older version changed the settings file.
 fn settings_changed(ui: &SearchWindow) {
-    let new = config::load();
+    let new = match config::try_load() {
+        Ok(new) => new,
+        // With a mistake in the file the old settings stay. The next change of the file comes here again.
+        Err(e) if e.kind() == std::io::ErrorKind::InvalidData => return,
+        Err(_) => {
+            let weak = ui.as_weak();
+            return slint::Timer::single_shot(SETTLE, move || {
+                if let Some(ui) = weak.upgrade() {
+                    settings_changed(&ui);
+                }
+            });
+        }
+    };
     let old = CONFIG.replace(new.clone());
     set_preview(ui, new.preview);
     restyle(ui);
