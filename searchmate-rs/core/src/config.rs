@@ -1,7 +1,11 @@
+use crate::shell::wide;
 use serde_json::{Map, Value, json};
 use std::io;
 use std::path::{Path, PathBuf};
+use std::ptr::null;
 use std::time::Duration;
+use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
+use windows_sys::Win32::System::Threading::{CreateMutexW, ReleaseMutex, WaitForSingleObject};
 
 pub const DEFAULT_HOTKEY: &str = "Control+Space";
 pub const POSITIONS: [&str; 7] = ["top-left", "top", "top-right", "center", "bottom-left", "bottom", "bottom-right"];
@@ -94,6 +98,29 @@ fn damaged(file: &Path) -> PathBuf {
     file.with_file_name(format!("{}-damaged.{}", part(file.file_stem()), part(file.extension())))
 }
 
+/// Held while a settings file is read, changed and saved, so that two programs can't undo each other's changes.
+pub struct Saving(HANDLE);
+
+impl Saving {
+    pub fn start() -> Saving {
+        const LONGEST_MS: u32 = 3000;
+        unsafe {
+            let mutex = CreateMutexW(null(), 0, wide(&format!("Local\\{}", crate::single::name("SearchMate.Saving"))).as_ptr());
+            WaitForSingleObject(mutex, LONGEST_MS);
+            Saving(mutex)
+        }
+    }
+}
+
+impl Drop for Saving {
+    fn drop(&mut self) {
+        unsafe {
+            ReleaseMutex(self.0);
+            CloseHandle(self.0);
+        }
+    }
+}
+
 pub fn load() -> Config {
     try_load().unwrap_or_default()
 }
@@ -132,6 +159,7 @@ pub fn change(key: &str, make: impl FnOnce(Config) -> Option<Value>) -> std::io:
 
 fn change_in(folder: &Path, key: &str, may_replace: bool, make: impl FnOnce(Config) -> Option<Value>) -> std::io::Result<()> {
     std::fs::create_dir_all(folder)?;
+    let _saving = Saving::start();
     let file = folder.join("config.json");
     let text = read_text(&file)?;
     let Some(value) = make(parse(text.as_deref().unwrap_or_default())) else { return Ok(()) };
@@ -213,6 +241,20 @@ mod tests {
         let c = parse("broken");
         assert_eq!((c.theme, c.text, &c.position[..], &c.hotkey[..]), (Theme::System, 100, "center", DEFAULT_HOTKEY));
         assert_eq!(with_recent(vec!["a b".into(), "x".into()], "X"), ["X", "a b"]);
+    }
+
+    #[test]
+    fn changes_at_the_same_moment_are_all_kept() {
+        let dir = std::env::temp_dir().join(format!("sm-config-both-{}", std::process::id()));
+        std::thread::scope(|s| {
+            for thread in 0..4 {
+                let dir = &dir;
+                s.spawn(move || (0..25).for_each(|i| change_in(dir, &format!("{thread}-{i}"), true, |_| Some(json!(i))).unwrap()));
+            }
+        });
+        let all: Map<String, Value> = serde_json::from_str(&std::fs::read_to_string(dir.join("config.json")).unwrap()).unwrap();
+        assert_eq!(all.len(), 100);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

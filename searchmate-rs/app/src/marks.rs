@@ -28,6 +28,7 @@ pub fn color_number(name: &str) -> Option<u8> {
 impl App {
     /// Reads the file again first, because another window may have added tags.
     fn change_tags(&self, change: impl FnOnce(&mut Tags) -> bool) {
+        let _saving = config::Saving::start();
         if file().is_some() {
             let Some(saved) = saved_tags() else { return self.note("Can't read the color tags now, so nothing was changed. Try again.") };
             *self.tags.borrow_mut() = saved;

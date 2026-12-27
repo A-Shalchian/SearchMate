@@ -261,6 +261,7 @@ impl App {
     /// Reads the file again first and saves at once, because other windows use the same file.
     fn change_settings<R>(&self, change: impl FnOnce(&mut Settings) -> R) -> R {
         let mut settings = self.settings.borrow_mut();
+        let _saving = searchmate_core::config::Saving::start();
         let known = settings.catch_up(self.keep_tabs);
         let result = change(&mut settings);
         if known {
