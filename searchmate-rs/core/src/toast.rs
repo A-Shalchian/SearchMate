@@ -14,10 +14,11 @@ const TAG: &str = "update";
 /// Windows forgets who to tell about a click when this is dropped.
 static SHOWN: Mutex<Option<ToastNotification>> = Mutex::new(None);
 
-/// With `quietly` it only goes into the list. Fails when Windows does not know this app.
+/// With `quietly` it only goes into the list.
 pub fn show(title: &str, text: &str, quietly: bool, clicked: impl Fn() + Send + 'static) -> Result<()> {
     let notifier = ToastNotificationManager::CreateToastNotifierWithId(&HSTRING::from(APP))?;
-    if notifier.Setting()? != NotificationSetting::Enabled {
+    // Before the first notification of an app Windows answers this with an error, and that is no reason to stop.
+    if notifier.Setting().is_ok_and(|s| s != NotificationSetting::Enabled) {
         return Ok(());
     }
     let page = XmlDocument::new()?;
