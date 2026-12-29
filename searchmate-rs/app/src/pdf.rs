@@ -153,6 +153,7 @@ pub fn run(path: PathBuf) -> Result<(), slint::PlatformError> {
         if !styled.replace(true) {
             glass::sharp_icon(&window.window_handle(), glass::EXPLORER_ICON);
             Look::now().dress(&window.window_handle());
+            glass::fit_on_screen(glass::hwnd(&window.window_handle()));
         }
         match event {
             WindowEvent::DroppedFile(file) if is_pdf(file) => {

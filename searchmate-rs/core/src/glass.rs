@@ -2,11 +2,11 @@ use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use windows_sys::Win32::Graphics::Dwm::{
     DwmSetWindowAttribute, DWMWA_BORDER_COLOR, DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
 };
-use windows_sys::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint};
+use windows_sys::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTONULL, MONITORINFO, MonitorFromPoint, MonitorFromWindow};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    GetCursorPos, GetSystemMetrics, ICON_BIG, ICON_SMALL, IMAGE_ICON, IsIconic, LR_SHARED, LoadImageW, SM_CXICON, SM_CXSMICON, SW_RESTORE,
-    SendMessageW, SetForegroundWindow, ShowWindow, WM_SETICON,
+    GetCursorPos, GetSystemMetrics, GetWindowRect, ICON_BIG, ICON_SMALL, IMAGE_ICON, IsIconic, LR_SHARED, LoadImageW, SM_CXICON, SM_CXSMICON,
+    SW_RESTORE, SWP_NOACTIVATE, SWP_NOZORDER, SendMessageW, SetForegroundWindow, SetWindowPos, ShowWindow, WM_SETICON,
 };
 
 /// Applies Windows 11 acrylic blur, DWM rounded corners and a DWM border. The UI must not
@@ -79,6 +79,30 @@ pub fn sharp_icon(window: &impl HasWindowHandle, icon: u16) {
     }
 }
 
+/// Moves a window up or makes it smaller when a part of it would be past the edge of its screen.
+pub fn fit_on_screen(window: isize) {
+    unsafe {
+        let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..std::mem::zeroed() };
+        let mut now = std::mem::zeroed();
+        // Windows that tests put on no screen at all stay there.
+        let screen = MonitorFromWindow(window as _, MONITOR_DEFAULTTONULL);
+        if screen.is_null() || GetMonitorInfoW(screen, &mut info) == 0 || GetWindowRect(window as _, &mut now) == 0 {
+            return;
+        }
+        let (x, w) = fitted(now.left, now.right, info.rcWork.left, info.rcWork.right);
+        let (y, h) = fitted(now.top, now.bottom, info.rcWork.top, info.rcWork.bottom);
+        if (x, y, w, h) != (now.left, now.top, now.right - now.left, now.bottom - now.top) {
+            SetWindowPos(window as _, std::ptr::null_mut(), x, y, w, h, SWP_NOZORDER | SWP_NOACTIVATE);
+        }
+    }
+}
+
+/// Gives the new start and length.
+fn fitted(from: i32, to: i32, low: i32, high: i32) -> (i32, i32) {
+    let length = (to - from).min(high - low);
+    (from.clamp(low, high - length), length)
+}
+
 pub fn bring_forward(window: isize) {
     unsafe {
         if IsIconic(window as _) != 0 {
@@ -133,5 +157,17 @@ pub fn menus(dark: bool) {
             set(if dark { FORCE_DARK } else { FORCE_LIGHT });
             flush();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::fitted;
+
+    #[test]
+    fn a_window_ends_up_on_its_screen() {
+        assert_eq!(fitted(208, 1147, 0, 1032), (93, 939), "moved up");
+        assert_eq!(fitted(40, 1212, 0, 1032), (0, 1032), "made smaller");
+        assert_eq!(fitted(2000, 3000, 1920, 3840), (2000, 1000), "left alone");
     }
 }
