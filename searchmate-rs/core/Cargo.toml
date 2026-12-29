@@ -23,6 +23,7 @@ serde_json = "1.0.157"
 memchr = "2.8.4"
 blake3 = "1.8.9"
 pdf-extract = "0.12.1"
+flate2 = "1.1.11"
 
 [dev-dependencies]
 windows-sys = { version = "0.101.0", features = ["Win32_System_StationsAndDesktops", "Win32_Storage_Xps", "Win32_Security"] }

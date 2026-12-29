@@ -170,6 +170,13 @@ pub fn open_tool(name: &str) -> io::Result<()> {
     Ok(())
 }
 
+/// Shows a file in a window of its own.
+pub fn open_view(path: &Path) {
+    if let Ok(exe) = std::env::current_exe() {
+        let _ = std::process::Command::new(exe).arg(VIEW_ARG).arg(path).spawn();
+    }
+}
+
 pub fn peek(path: &Path) -> io::Result<()> {
     if inbox::send(inbox::VIEWER, &Ask::from_path(Some(path))).is_some() {
         return Ok(());

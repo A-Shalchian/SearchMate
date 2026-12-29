@@ -4916,6 +4916,7 @@ dependencies = [
  "arboard",
  "blake3",
  "dirs",
+ "flate2",
  "global-hotkey",
  "jwalk",
  "memchr",

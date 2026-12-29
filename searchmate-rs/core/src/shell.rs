@@ -134,6 +134,35 @@ pub fn pick_folder(owner: isize) -> Option<std::path::PathBuf> {
     }
 }
 
+/// Windows' own window for choosing a file, or a name to save under. `kind` is a name and a pattern like "*.pdf". Blocks like `pick_folder`.
+pub fn pick_file(owner: isize, kind: (&str, &str), save_as: Option<&std::path::Path>) -> Option<std::path::PathBuf> {
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::System::Com::{CLSCTX_ALL, CoCreateInstance, CoTaskMemFree};
+    use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
+    use windows::Win32::UI::Shell::{FOS_FORCEFILESYSTEM, FileOpenDialog, FileSaveDialog, IFileDialog, IShellItem, SHCreateItemFromParsingName, SIGDN_FILESYSPATH};
+    use windows::core::{HSTRING, PCWSTR};
+    init_thread();
+    let (name, pattern) = (HSTRING::from(kind.0), HSTRING::from(kind.1));
+    unsafe {
+        let class = if save_as.is_some() { FileSaveDialog } else { FileOpenDialog };
+        let dialog: IFileDialog = CoCreateInstance(&class, None, CLSCTX_ALL).ok()?;
+        dialog.SetOptions(dialog.GetOptions().ok()? | FOS_FORCEFILESYSTEM).ok()?;
+        dialog.SetFileTypes(&[COMDLG_FILTERSPEC { pszName: PCWSTR(name.as_ptr()), pszSpec: PCWSTR(pattern.as_ptr()) }]).ok()?;
+        if let Some(path) = save_as {
+            dialog.SetFileName(&HSTRING::from(path.file_name()?)).ok()?;
+            dialog.SetDefaultExtension(&HSTRING::from(kind.1.trim_start_matches("*."))).ok()?;
+            if let Some(folder) = path.parent().and_then(|p| SHCreateItemFromParsingName::<_, _, IShellItem>(&HSTRING::from(p), None).ok()) {
+                let _ = dialog.SetFolder(&folder);
+            }
+        }
+        dialog.Show(Some(HWND(owner as _))).ok()?;
+        let text = dialog.GetResult().ok()?.GetDisplayName(SIGDN_FILESYSPATH).ok()?;
+        let path = text.to_string().ok();
+        CoTaskMemFree(Some(text.0 as _));
+        path.map(Into::into)
+    }
+}
+
 /// Picture previews where Windows has one, otherwise the large icon. The pixels have premultiplied alpha.
 pub fn thumbnail(path: &str, size: u32) -> Option<Rgba> {
     use windows::Win32::Foundation::SIZE;

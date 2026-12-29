@@ -2,7 +2,7 @@
 
 use crate::look::{self, Look};
 use crate::smooth::Wheel;
-use crate::{PdfMark, PdfPage, PdfWindow, Theme};
+use crate::{PdfItem, PdfMark, PdfPage, PdfWindow, Theme};
 use searchmate_core::letters::{self, Letter};
 use searchmate_core::pages::{Pdf, Refused, Sheet};
 use searchmate_core::print::{self, Printed};
@@ -15,6 +15,9 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
 use std::time::Duration;
+
+#[path = "pdf_edit.rs"]
+mod edit;
 
 const GAP: f32 = 12.0;
 const LEAST_ZOOM: f32 = 0.1;
@@ -124,11 +127,21 @@ struct Reader {
     jobs: Sender<Job>,
     note: Timer,
     shown: Cell<bool>,
+    /// The next file is the same one after a change, so the view stays.
+    again: Cell<bool>,
+    edits: edit::Edits,
 }
 
 pub fn run(path: PathBuf) -> Result<(), slint::PlatformError> {
+    // The PDF reader of Windows does not take / in a path.
+    let path = std::path::absolute(&path).unwrap_or(path);
+    // The file opens while the window is still being made.
+    let ((jobs, todo), (ready, wait)) = (channel(), channel());
+    std::thread::spawn(move || work(todo, wait));
+    let _ = jobs.send(Job::Open { id: 1, path: path.clone(), password: String::new() });
     crate::pick_renderer()?;
-    let reader = build()?;
+    let reader = build(jobs)?;
+    let _ = ready.send(());
     look::place_for_testing(reader.ui.window());
     let _watch = look::on_change(|| with_reader(|r| r.paint()));
     let styled = Cell::new(false);
@@ -144,7 +157,7 @@ pub fn run(path: PathBuf) -> Result<(), slint::PlatformError> {
         match event {
             WindowEvent::DroppedFile(file) if is_pdf(file) => {
                 let file = file.clone();
-                on_ui_thread(move |r| r.open(file, String::new()));
+                on_ui_thread(move |r| if r.has_changes() { system::open_view(&file) } else { r.open(file, String::new()) });
             }
             WindowEvent::ScaleFactorChanged { .. } => on_ui_thread(|r| r.show_view()),
             _ => {}
@@ -155,6 +168,7 @@ pub fn run(path: PathBuf) -> Result<(), slint::PlatformError> {
     #[cfg(feature = "shots")]
     crate::shots::follow(&reader.ui, |word, rest| {
         with_reader(|r| match word {
+            _ if r.edit_shot(word, rest) => {}
             "find" => {
                 r.ui.invoke_open_find();
                 r.find(rest);
@@ -170,12 +184,12 @@ pub fn run(path: PathBuf) -> Result<(), slint::PlatformError> {
             _ => r.command(word),
         })
     });
-    reader.ui.run()
+    let done = reader.ui.run();
+    edit::clean_up();
+    done
 }
 
-fn build() -> Result<Rc<Reader>, slint::PlatformError> {
-    let (jobs, todo) = channel();
-    std::thread::spawn(move || work(todo));
+fn build(jobs: Sender<Job>) -> Result<Rc<Reader>, slint::PlatformError> {
     let reader = Rc::new(Reader {
         ui: PdfWindow::new()?,
         path: RefCell::default(),
@@ -194,6 +208,8 @@ fn build() -> Result<Rc<Reader>, slint::PlatformError> {
         jobs,
         note: Timer::default(),
         shown: Cell::new(false),
+        again: Cell::new(false),
+        edits: edit::Edits::default(),
     });
     READER.set(Some(reader.clone()));
     let ui = &reader.ui;
@@ -208,12 +224,13 @@ fn build() -> Result<Rc<Reader>, slint::PlatformError> {
     ui.on_find(|words| with_reader(|r| r.find(&words)));
     ui.on_go_to(|page| with_reader(|r| r.go_to(&page)));
     ui.on_unlock(|word| with_reader(|r| r.unlock(&word)));
+    edit::connect(ui);
     reader.paint();
     Ok(reader)
 }
 
 /// Opens and draws, away from the window's thread.
-fn work(jobs: Receiver<Job>) {
+fn work(jobs: Receiver<Job>, ready: Receiver<()>) {
     shell::init_thread();
     let mut open: Option<(u64, Pdf)> = None;
     let mut sizes: Vec<(f32, f32)> = Vec::new();
@@ -235,6 +252,9 @@ fn work(jobs: Receiver<Job>) {
                     let first = pdf.size(0).ok_or(Refused::Damaged)?;
                     Ok((pdf, first))
                 });
+                if id == 1 {
+                    let _ = ready.recv();
+                }
                 match opened {
                     Ok((pdf, first)) => {
                         pages = pdf.pages();
@@ -292,9 +312,28 @@ impl Reader {
         self.read.set(0);
         self.selected.set(None);
         self.shown.set(false);
+        self.again.set(false);
+        self.forget_edits(&path);
         self.show_view();
         *self.path.borrow_mut() = path.clone();
         *self.password.borrow_mut() = password.clone();
+        if id > 1 {
+            let _ = self.jobs.send(Job::Open { id, path, password });
+        }
+    }
+
+    /// Shows the changed file in the place of the one before it.
+    fn show_again(&self) {
+        let id = self.id.get() + 1;
+        self.id.set(id);
+        self.again.set(true);
+        self.shown.set(false);
+        self.selected.set(None);
+        self.finds.borrow_mut().clear();
+        self.read.set(0);
+        self.asked.borrow_mut().clear();
+        self.drawn.borrow_mut().values_mut().for_each(|d| d.0 = 0);
+        let (path, password) = (self.edits.file.borrow().clone(), self.password.borrow().clone());
         let _ = self.jobs.send(Job::Open { id, path, password });
     }
 
@@ -320,6 +359,9 @@ impl Reader {
     fn opened(&self, id: u64, pages: u32, first: (f32, f32)) {
         if self.id.get() != id {
             return;
+        }
+        if self.again.replace(false) && self.strip.borrow().sizes.len() == pages as usize {
+            return self.show_view();
         }
         self.strip.borrow_mut().sizes = vec![first; pages as usize];
         *self.letters.borrow_mut() = (0..pages).map(|_| None).collect();
@@ -433,6 +475,7 @@ impl Reader {
         drop((strip, drawn));
         self.ui.set_pages(ModelRc::new(VecModel::from(pages)));
         self.show_marks(first, last);
+        self.show_items();
         if *self.asked.borrow() != wanted {
             *self.asked.borrow_mut() = wanted.clone();
             let _ = self.jobs.send(Job::Draw(wanted));
@@ -455,7 +498,7 @@ impl Reader {
 
     fn read_letters(&self) {
         let (id, pages) = (self.id.get(), self.ui.get_count() as u32);
-        let (path, password) = (self.path.borrow().clone(), self.password.borrow().clone());
+        let (path, password) = (self.edits.file.borrow().clone(), self.password.borrow().clone());
         std::thread::spawn(move || {
             letters::read(&path, &password, pages, |page, letters| {
                 let (tell, still) = channel();
@@ -486,6 +529,7 @@ impl Reader {
             self.finds.borrow_mut().extend(more.into_iter().map(|(from, to)| (page, from, to)));
             if first { self.look_at(0) } else { self.show_found() }
         }
+        self.start_waiting_line(page);
         true
     }
 
@@ -543,6 +587,9 @@ impl Reader {
     }
 
     fn press(&self, x: f32, y: f32, longer: bool) {
+        if self.use_tool(x, y) {
+            return self.selected.set(None);
+        }
         let to = self.spot(x, y);
         let from = self.selected.get().filter(|_| longer).map(|s| s.0).or(to);
         self.selected.set(from.zip(to));
@@ -661,10 +708,10 @@ impl Reader {
 
     fn print(&self) {
         let window = self.ui.window().with_winit_window(|w| glass::hwnd(w)).unwrap_or(0);
-        let (path, password) = (self.path.borrow().clone(), self.password.borrow().clone());
+        let (whole, password) = (self.whole(), self.password.borrow().clone());
         std::thread::spawn(move || {
             shell::init_thread();
-            let printed = print::ask(window, &path, &password);
+            let printed = whole().map_or(Printed::Failed, |path| print::ask(window, &path, &password));
             on_ui_thread(move |r| match printed {
                 Printed::Done => r.note("Sent to the printer"),
                 Printed::Failed => r.note("Printing did not work. Check the printer and try again."),
@@ -674,9 +721,13 @@ impl Reader {
     }
 
     fn command(&self, name: &str) {
+        if self.edit_command(name) {
+            return;
+        }
         let zoom = self.strip.borrow().zoom;
         let middle = (self.ui.get_area_w() / 2.0, self.ui.get_area_h() / 2.0);
         match name {
+            "close" if self.asks_before_leaving() => {}
             "close" => drop(slint::quit_event_loop()),
             "larger" => self.zoom_to(zoom * 1.2, middle.0, middle.1),
             "smaller" => self.zoom_to(zoom / 1.2, middle.0, middle.1),

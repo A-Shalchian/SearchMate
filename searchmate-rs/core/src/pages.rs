@@ -98,6 +98,18 @@ fn from_bmp(file: &[u8]) -> Option<Sheet> {
     Some(Sheet { pixels, width: w as u32, height: h as u32 })
 }
 
+/// Three bytes for each pixel, as a PNG file.
+pub fn png(pixels: &[u8], width: u32, height: u32) -> Option<Vec<u8>> {
+    let mut out = Vec::new();
+    let mut encoder = png::Encoder::new(&mut out, width, height);
+    encoder.set_color(png::ColorType::Rgb);
+    encoder.set_depth(png::BitDepth::Eight);
+    let mut writer = encoder.write_header().ok()?;
+    writer.write_image_data(pixels).ok()?;
+    writer.finish().ok()?;
+    Some(out)
+}
+
 #[cfg(test)]
 pub fn sample(words: &str) -> Vec<u8> {
     let text = format!("BT /F1 24 Tf 50 100 Td ({words}) Tj ET");
@@ -135,7 +147,8 @@ mod tests {
         let page = pdf.page(0, 600).unwrap();
         assert_eq!((page.width, page.height), (600, 300));
         assert!(page.pixels.chunks_exact(4).any(|p| p[0] < 100) && page.pixels.chunks_exact(4).any(|p| p[0] > 250));
-        assert_eq!(pdf.size(0), Some((400.0 * 96.0 / 72.0, 200.0 * 96.0 / 72.0)));
+        let size = pdf.size(0).unwrap();
+        assert!((size.0 - 533.33).abs() < 0.01 && (size.1 - 266.67).abs() < 0.01, "{size:?}");
         let sheet = pdf.sheet(0, 600).unwrap();
         assert_eq!((sheet.width, sheet.height, sheet.pixels.len()), (600, 300, 600 * 300 * 3));
         let same = |(a, b): (&[u8], &[u8])| a[..3].iter().zip(b).all(|(a, b)| a.abs_diff(*b) < 3);

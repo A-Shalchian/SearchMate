@@ -1,6 +1,7 @@
 //! Where every letter of a PDF is, to search in it and to select text.
 
-use pdf_extract::{Dictionary, Document, MediaBox, Object, OutputDev, OutputError, Transform, output_doc_page};
+use crate::written::{Sheet, follow, inherited};
+use pdf_extract::{Dictionary, Document, MediaBox, OutputDev, OutputError, Transform, output_doc_page};
 use std::io::{self, BufReader, BufWriter, Read, Write};
 use std::os::windows::process::CommandExt;
 use std::path::Path;
@@ -97,6 +98,14 @@ fn take(from: &mut impl Read) -> io::Result<Vec<Letter>> {
     Ok(data.chunks_exact(12).map(letter).collect())
 }
 
+pub fn open(path: &Path, password: &str) -> Option<Document> {
+    let mut doc = if password.is_empty() { Document::load(path) } else { Document::load_with_password(path, password) }.ok()?;
+    if doc.is_encrypted() {
+        doc.decrypt(password).ok()?;
+    }
+    Some(doc)
+}
+
 /// The reader's side.
 pub fn serve() {
     let mut asked = String::new();
@@ -104,13 +113,10 @@ pub fn serve() {
         return;
     }
     let Ok((path, password, from)) = serde_json::from_str::<(String, String, u32)>(&asked) else { return };
-    let Ok(mut doc) = Document::load(path) else { return };
-    if doc.is_encrypted() && doc.decrypt(&password).is_err() {
-        return;
-    }
+    let Some(mut doc) = open(Path::new(&path), &password) else { return };
     let mut out = BufWriter::new(io::stdout().lock());
     for number in doc.get_pages().into_keys().skip(from as usize) {
-        let letters = page(&doc, number);
+        let letters = page(&mut doc, number);
         let mut data = (letters.len() as u32).to_le_bytes().to_vec();
         for l in &letters {
             data.extend((l.c as u32).to_le_bytes());
@@ -122,38 +128,89 @@ pub fn serve() {
     }
 }
 
-fn page(doc: &Document, number: u32) -> Vec<Letter> {
-    let view = doc.get_pages().get(&number).and_then(|id| doc.get_dictionary(*id).ok()).and_then(|page| View::of(doc, page));
-    let Some(view) = view else { return Vec::new() };
-    let mut out = Collect { view, letters: Vec::new() };
-    let _ = output_doc_page(doc, &mut out, number);
-    out.letters.truncate(MAX_LETTERS);
-    out.letters
+fn page(doc: &mut Document, number: u32) -> Vec<Letter> {
+    flatten(doc, number);
+    collect(doc, number, false).map(|out| out.letters).unwrap_or_default()
 }
 
-fn inherited<'a>(doc: &'a Document, page: &'a Dictionary, key: &[u8]) -> Option<&'a Object> {
-    let mut at = page;
-    for _ in 0..32 {
-        if let Ok(found) = at.get(key) {
-            return doc.dereference(found).ok().map(|(_, o)| o);
-        }
-        at = doc.get_dictionary(at.get(b"Parent").ok()?.as_reference().ok()?).ok()?;
+/// The reader takes the text in shared parts to be at the corner of the page, so those parts are put in place first.
+fn flatten(doc: &mut Document, number: u32) {
+    if let Some(id) = doc.get_pages().get(&number).copied() && let Some(sheet) = Sheet::read(doc, id).filter(|s| s.has_parts) {
+        sheet.flatten(doc, id);
     }
-    None
+}
+
+fn collect(doc: &Document, number: u32, all: bool) -> Option<Collect> {
+    let view = doc.get_pages().get(&number).and_then(|id| doc.get_dictionary(*id).ok()).and_then(|page| View::of(doc, page))?;
+    let mut out = Collect { view, letters: Vec::new(), all, of: Vec::new(), glyphs: Vec::new(), strings: 0, place: 0 };
+    let _ = output_doc_page(doc, &mut out, number);
+    out.letters.truncate(MAX_LETTERS);
+    Some(out)
+}
+
+/// One shape as the page draws it. It can stand for more than one letter.
+#[derive(Clone, Debug)]
+pub struct Shape {
+    /// Counts the strings of the page, and the shapes in that string.
+    pub piece: usize,
+    pub place: usize,
+    pub text: String,
+    /// As a part of the letter size.
+    pub width: f64,
+    pub gap: f64,
+    pub size: f64,
+    at: [f64; 6],
+}
+
+impl Shape {
+    pub fn wide(&self) -> f64 {
+        self.at[0].hypot(self.at[1])
+    }
+
+    pub fn tall(&self) -> f64 {
+        self.at[2].hypot(self.at[3])
+    }
+
+    /// How far another shape is along the line of this one.
+    pub fn along(&self, other: &Shape) -> f64 {
+        let long = self.wide().max(f64::MIN_POSITIVE);
+        ((other.at[4] - self.at[4]) * self.at[0] + (other.at[5] - self.at[5]) * self.at[1]) / long
+    }
+}
+
+pub struct Drawn {
+    pub letters: Vec<Letter>,
+    /// The shape of each letter. Added spaces and line ends have none.
+    pub of: Vec<Option<u32>>,
+    pub glyphs: Vec<Shape>,
+    pub strings: usize,
+}
+
+/// Leaves the document as it was.
+pub fn drawn(doc: &mut Document, number: u32) -> Option<Drawn> {
+    let id = *doc.get_pages().get(&number)?;
+    let (page, last) = (doc.get_dictionary(id).ok()?.clone(), doc.max_id);
+    flatten(doc, number);
+    let out = collect(doc, number, true);
+    doc.set_object(id, page);
+    doc.objects.retain(|(id, _), _| *id <= last);
+    doc.max_id = last;
+    let out = out?;
+    Some(Drawn { letters: out.letters, of: out.of, glyphs: out.glyphs, strings: out.strings })
 }
 
 /// The part of a page that is shown, and how far it is turned.
 #[derive(Clone, Copy)]
-struct View {
+pub struct View {
     area: [f64; 4],
     turns: i64,
 }
 
 impl View {
-    fn of(doc: &Document, page: &Dictionary) -> Option<View> {
+    pub fn of(doc: &Document, page: &Dictionary) -> Option<View> {
         let area = |key: &[u8]| -> Option<[f64; 4]> {
             let sides = inherited(doc, page, key)?.as_array().ok()?;
-            let side = |i: usize| doc.dereference(sides.get(i)?).ok()?.1.as_float().ok().map(|v| v as f64);
+            let side = |i: usize| follow(doc, sides.get(i)?)?.as_float().ok().map(|v| v as f64);
             let (a, b, c, d) = (side(0)?, side(1)?, side(2)?, side(3)?);
             Some([a.min(c), b.min(d), a.max(c), b.max(d)])
         };
@@ -165,7 +222,27 @@ impl View {
         Some(View { area, turns: (turned / 90).rem_euclid(4) })
     }
 
-    fn place(&self, x: f64, y: f64) -> (f64, f64) {
+    /// Width and height as it is shown, in points.
+    pub fn size(&self) -> (f64, f64) {
+        let (w, h) = (self.area[2] - self.area[0], self.area[3] - self.area[1]);
+        if self.turns % 2 == 0 { (w, h) } else { (h, w) }
+    }
+
+    /// Lets things be drawn upright on the shown page. The start is at a part of the page, moved right and down by points.
+    pub fn upright(&self, x: f64, y: f64, right: f64, down: f64) -> [f64; 6] {
+        let (wide, high) = self.size();
+        let (u, v) = (x + right / wide, y + down / high);
+        let [left, low, far, high] = self.area;
+        let (w, h) = (far - left, high - low);
+        match self.turns {
+            0 => [1.0, 0.0, 0.0, 1.0, left + u * w, high - v * h],
+            1 => [0.0, 1.0, -1.0, 0.0, left + v * w, low + u * h],
+            2 => [-1.0, 0.0, 0.0, -1.0, far - u * w, low + v * h],
+            _ => [0.0, -1.0, 1.0, 0.0, far - v * w, high - u * h],
+        }
+    }
+
+    pub fn place(&self, x: f64, y: f64) -> (f64, f64) {
         let [left, low, right, high] = self.area;
         let (u, v) = ((x - left) / (right - left), (high - y) / (high - low));
         match self.turns {
@@ -180,6 +257,12 @@ impl View {
 struct Collect {
     view: View,
     letters: Vec<Letter>,
+    /// Also keeps the shapes, which takes much more memory.
+    all: bool,
+    of: Vec<Option<u32>>,
+    glyphs: Vec<Shape>,
+    strings: usize,
+    place: usize,
 }
 
 impl Collect {
@@ -195,11 +278,20 @@ impl Collect {
             return;
         };
         self.letters.push(Letter { c: gap, left: last.right, right: last.right, ..last });
+        if self.all {
+            self.of.push(None);
+        }
     }
 }
 
 impl OutputDev for Collect {
-    fn output_character(&mut self, at: &Transform, width: f64, _: f64, size: f64, text: &str) -> Result<(), OutputError> {
+    fn output_character(&mut self, at: &Transform, width: f64, gap: f64, size: f64, text: &str) -> Result<(), OutputError> {
+        if self.all {
+            let place = [at.m11, at.m12, at.m21, at.m22, at.m31, at.m32];
+            let piece = self.strings.saturating_sub(1);
+            self.glyphs.push(Shape { piece, place: self.place, text: text.to_owned(), width, gap, size, at: place });
+            self.place += 1;
+        }
         let (along_x, along_y) = (at.m11 * size * width, at.m12 * size * width);
         let (up_x, up_y) = (at.m21 * size, at.m22 * size);
         let view = self.view;
@@ -219,6 +311,9 @@ impl OutputDev for Collect {
             let letter = Letter { c, left: side(left), top: side(top), right: side(right), bottom: side(bottom) };
             self.gap_before(&letter);
             self.letters.push(letter);
+            if self.all {
+                self.of.push(Some(self.glyphs.len() as u32 - 1));
+            }
         }
         Ok(())
     }
@@ -230,6 +325,8 @@ impl OutputDev for Collect {
         Ok(())
     }
     fn begin_word(&mut self) -> Result<(), OutputError> {
+        self.strings += 1;
+        self.place = 0;
         Ok(())
     }
     fn end_word(&mut self) -> Result<(), OutputError> {
@@ -283,6 +380,18 @@ pub fn word(page: &[Letter], at: usize) -> (usize, usize) {
     (start, end)
 }
 
+/// The line around a gap between letters. A wide gap ends it, so the parts of a table stay apart.
+pub fn line(page: &[Letter], at: usize) -> (usize, usize) {
+    let ends = |i: usize| {
+        let (l, next) = (&page[i], page.get(i + 1));
+        l.c == '\n' || l.c == ' ' && next.is_some_and(|n| n.left as i32 - l.left as i32 > (l.bottom - l.top) as i32 * 2)
+    };
+    let at = at.min(page.len());
+    let start = (0..at).rev().take_while(|i| !ends(*i)).last().unwrap_or(at);
+    let end = (at..page.len()).take_while(|i| !ends(*i)).last().map_or(at, |i| i + 1);
+    (start, end)
+}
+
 pub fn text(page: &[Letter], from: usize, to: usize) -> String {
     page.get(from..to.min(page.len())).unwrap_or_default().iter().map(|l| l.c).collect::<String>().replace('\n', "\r\n")
 }
@@ -313,8 +422,8 @@ mod tests {
     use super::*;
 
     fn letters(words: &str) -> Vec<Letter> {
-        let doc = Document::load_mem(&crate::pages::sample(words)).unwrap();
-        page(&doc, 1)
+        let mut doc = Document::load_mem(&crate::pages::sample(words)).unwrap();
+        page(&mut doc, 1)
     }
 
     #[test]
@@ -350,6 +459,7 @@ mod tests {
         assert_eq!(find(&page, "ab cd"), [(0, 5)]);
         assert_eq!(lines(&page, 0, 5), [[0, 0, 20, 10], [0, 20, 20, 30]]);
         assert_eq!(text(&page, 1, 4), "b\r\nc");
+        assert_eq!([0, 1, 2, 3, 5].map(|i| line(&page, i)), [(0, 2), (0, 2), (0, 2), (3, 5), (3, 5)]);
     }
 
     #[test]
@@ -359,5 +469,13 @@ mod tests {
         assert_eq!(view(1).place(100.0, 200.0), (1.0, 0.0));
         assert_eq!(view(2).place(100.0, 200.0), (1.0, 1.0));
         assert_eq!(view(3).place(100.0, 200.0), (0.0, 1.0));
+        for turns in 0..4 {
+            let m = view(turns).upright(0.25, 0.5, 0.0, 0.0);
+            let near = |a: (f64, f64), b: (f64, f64)| (a.0 - b.0).abs() < 1e-9 && (a.1 - b.1).abs() < 1e-9;
+            assert!(near(view(turns).place(m[4], m[5]), (0.25, 0.5)));
+            let (wide, high) = view(turns).size();
+            assert!(near(view(turns).place(m[4] + m[0] * 10.0, m[5] + m[1] * 10.0), (0.25 + 10.0 / wide, 0.5)));
+            assert!(near(view(turns).place(m[4] + m[2] * 10.0, m[5] + m[3] * 10.0), (0.25, 0.5 - 10.0 / high)));
+        }
     }
 }

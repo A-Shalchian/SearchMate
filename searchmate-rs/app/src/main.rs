@@ -31,7 +31,7 @@ use pane::{Pane, Reveal, Step};
 use drives::Scope;
 use searchmate_core::fileops::{self, Mode};
 use searchmate_core::inbox::{self, Ask, Inbox, Start};
-use searchmate_core::{actions, inside, dragdrop, drive, glass, icon::Rgba, idle, letters, menus, metrics, places, recycle_bin, shell, system, verbs, winmenu};
+use searchmate_core::{actions, inside, dragdrop, drive, glass, icon::Rgba, idle, letters, menus, metrics, places, recycle_bin, shell, system, verbs, winmenu, work};
 use settings::Settings;
 use slint::platform::Key;
 use slint::winit_030::{EventResult, WinitWindowAccessor, winit::event::{MouseScrollDelta, WindowEvent}};
@@ -976,6 +976,10 @@ fn main() -> Result<(), slint::PlatformError> {
     match &args[..] {
         [arg, id] if arg == drive::HELPER_ARG => {
             let _ = drive::serve(id);
+            return Ok(());
+        }
+        [arg] if arg == work::ARG => {
+            work::serve();
             return Ok(());
         }
         [arg] if arg == letters::ARG => {
