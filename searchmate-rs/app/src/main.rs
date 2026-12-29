@@ -90,6 +90,9 @@ struct App {
     tags: Rc<RefCell<searchmate_core::tags::Tags>>,
     phones: RefCell<Vec<String>>,
     dragging: Cell<bool>,
+    /// Whether Space shows a file large, and what does it. Tests put their own here.
+    large_preview: Cell<fn() -> bool>,
+    show_large: Cell<fn(&Path) -> std::io::Result<()>>,
     idle_id: Cell<u64>,
     focused: Cell<bool>,
     asleep: Cell<bool>,
@@ -631,10 +634,22 @@ impl App {
             _ if is(Key::Delete) && shift => pane.note("Permanent delete is off. Press Delete to use the Recycle Bin."),
             _ if is(Key::Delete) => self.command("recycle"),
             _ if is(Key::Backspace) => self.command("back"),
-            _ if text == " " && !pane.typing_a_name() => self.command("preview"),
+            _ if text == " " && !pane.typing_a_name() => self.show_large_or_beside(),
             _ => return pane.jump_to_typed(text),
         }
         true
+    }
+
+    fn show_large_or_beside(&self) {
+        let pane = self.pane();
+        match &pane.selected_paths()[..] {
+            [one] if !pane.in_bin() && self.large_preview.get()() => {
+                if self.show_large.get()(one).is_err() {
+                    pane.note("The preview could not open.");
+                }
+            }
+            _ => self.command("preview"),
+        }
     }
 
     fn minimized(&self) -> bool {
@@ -881,6 +896,8 @@ fn build(settings: Settings, folder: Option<PathBuf>) -> Result<Rc<App>, slint::
         places_id: Cell::new(0),
         bulk: RefCell::default(),
         dragging: Cell::new(false),
+        large_preview: Cell::new(if cfg!(test) { || false } else { || searchmate_core::config::load().space_preview }),
+        show_large: Cell::new(system::peek),
         idle_id: Cell::new(0),
         focused: Cell::new(true),
         asleep: Cell::new(false),

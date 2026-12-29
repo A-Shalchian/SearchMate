@@ -404,6 +404,17 @@ fn browse_tabs_search_and_sleep() {
         press(&a, &[], " ");
         assert!(!a.ui.get_preview_open() && r.join("new.txt").exists());
 
+        thread_local!(static SHOWN: RefCell<Vec<PathBuf>> = const { RefCell::new(Vec::new()) });
+        a.large_preview.set(|| true);
+        a.show_large.set(|file| {
+            SHOWN.with_borrow_mut(|s| s.push(file.into()));
+            Ok(())
+        });
+        press(&a, &[], " ");
+        assert_eq!(SHOWN.take(), [r.join("new.txt")]);
+        assert!(!a.ui.get_preview_open(), "the large preview comes instead of the one beside the list");
+        a.large_preview.set(|| false);
+
         a.pane().rows.select([2, 3]);
         a.pane().selection_changed();
         press(&a, &[], Key::F2);

@@ -319,7 +319,7 @@ export component SettingsWindow inherits Window {
                     }
                     Line {
                         label: "Preview with Space";
-                        note: "Shows the selected file on the desktop and in Windows' own file explorer";
+                        note: "Shows the selected file large, in SearchMate, on the desktop and in Windows' own file explorer";
                         Switch { label: "Preview with Space"; on: root.space-preview; toggled(on) => { root.set-switch("space-preview", on); } }
                     }
                     Line {
