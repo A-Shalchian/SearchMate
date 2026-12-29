@@ -463,6 +463,7 @@ export component PdfWindow inherits Window {
             if root.count > 0: Choice { text: "Save as plain text"; clicked => { root.more = false; root.command("as-text"); } }
             if root.count > 0: Choice { text: "Save pages as pictures"; clicked => { root.more = false; root.command("as-pictures"); } }
             if root.count > 0: Choice { text: "Save a copy as PDF"; clicked => { root.more = false; root.command("as-pdf"); } }
+            if root.count > 0: Choice { text: "Make a smaller PDF"; clicked => { root.more = false; root.command("as-smaller"); } }
             Choice { text: "Show in folder"; clicked => { root.more = false; root.command("folder"); } }
         }
     }

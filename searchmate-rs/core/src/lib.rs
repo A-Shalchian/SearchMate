@@ -22,6 +22,7 @@ pub mod letters;
 pub mod written;
 pub mod work;
 pub mod word;
+pub mod shrink;
 pub mod pen;
 pub mod ink;
 pub mod face;

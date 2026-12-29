@@ -611,6 +611,7 @@ impl Reader {
         let (name, what, ext) = match kind {
             "as-word" => ("Word document", "", "docx"),
             "as-text" => ("Text", "", "txt"),
+            "as-smaller" => ("PDF", " (smaller)", "pdf"),
             _ => ("PDF", " (copy)", "pdf"),
         };
         let offered = free_name(&path, what, ext);
@@ -630,11 +631,14 @@ impl Reader {
             "as-word" => Change::Word,
             "as-text" => Change::Text,
             "as-pictures" => Change::Pictures,
+            "as-smaller" => Change::Smaller,
             _ => return self.save_to(to),
         };
+        let smaller = kind == "as-smaller";
         let (whole, password) = (self.whole(), self.password.borrow().clone());
         let name = to.file_name().unwrap_or_default().to_string_lossy().into_owned();
         self.in_background("Saving", move || work::run(&whole()?, &password, &to, change), move |r, done| match done {
+            Ok((before, after)) if smaller => r.note(&format!("Saved as {name}: {} instead of {}", shell::format_size(after), shell::format_size(before))),
             Ok(_) => r.note(&format!("Saved as {name}")),
             Err(wrong) => r.note(&wrong),
         });
@@ -669,6 +673,7 @@ impl Reader {
             "as-text" => self.export("as-text"),
             "as-pictures" => self.export("as-pictures"),
             "as-pdf" => self.export("as-pdf"),
+            "as-smaller" => self.export("as-smaller"),
             "sign-use" => self.use_signature(),
             "sign-clear" => self.show_signature(None),
             "sign-photo" => self.photo_signature(),

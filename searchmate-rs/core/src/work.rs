@@ -2,8 +2,8 @@
 
 use crate::pages::Pdf;
 use crate::pen::{self, Item, Picture};
-use crate::{letters, shell, word};
-use pdf_extract::{Document};
+use crate::{letters, shell, shrink, word};
+use pdf_extract::{Document, SaveOptions};
 use serde_json::{Value, json};
 use std::io::{self, BufWriter, Read, Write};
 use std::os::windows::process::CommandExt;
@@ -14,6 +14,9 @@ pub const ARG: &str = "--change-pdf";
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const MAX_FILE: u64 = 1 << 30;
 const PICTURE_DPI: f32 = 200.0;
+/// So many pages are compared before and after a file is made smaller.
+const COMPARED: u32 = 40;
+const COMPARED_WIDTH: u32 = 900;
 const BROKEN: &str = "SearchMate can't change this PDF. It may be damaged.";
 
 pub enum Job {
@@ -25,6 +28,7 @@ pub enum Job {
     Text,
     /// One PNG for each page, in a folder.
     Pictures,
+    Smaller,
 }
 
 pub fn text_item(page: u32, x: f32, y: f32, size: f32, color: [f32; 3], text: &str) -> Value {
@@ -43,6 +47,7 @@ pub fn run(from: &Path, password: &str, to: &Path, job: Job) -> Result<(u64, u64
         Job::Word => json!({ "do": "word" }),
         Job::Text => json!({ "do": "text" }),
         Job::Pictures => json!({ "do": "pictures" }),
+        Job::Smaller => json!({ "do": "smaller" }),
     };
     let asked = json!({ "from": from.to_string_lossy(), "password": password, "to": to.to_string_lossy(), "job": job }).to_string();
     let answer = || -> io::Result<Vec<u8>> {
@@ -128,6 +133,7 @@ fn work(asked: &Value) -> Result<(u64, u64), String> {
                 }
             }
             "retype" => pen::retype(&mut doc, number(job, "page") as u32, number(job, "first") as usize, number(job, "last") as usize, text_of(job, "text"))?,
+            "smaller" => shrink::shrink(&mut doc),
             _ => return Err(BROKEN.into()),
         }
         if let Some(lock) = &lock {
@@ -135,12 +141,23 @@ fn work(asked: &Value) -> Result<(u64, u64), String> {
             doc.trailer.remove(b"Encrypt");
             doc.encrypt(lock).map_err(|e| e.to_string())?;
         }
-        doc.save_to(&mut file).map_err(|e| e.to_string())
+        if job["do"] == "smaller" && lock.is_none() {
+            let options = SaveOptions::builder().use_object_streams(true).use_xref_streams(true).compression_level(9).build();
+            doc.save_with_options(&mut file, options).map_err(|e| e.to_string())
+        } else {
+            doc.save_to(&mut file).map_err(|e| e.to_string())
+        }
     })();
     let done = done.and_then(|_| file.flush().map_err(words));
     drop(file);
     let done = done.and_then(|_| {
         let after = part.metadata().map_err(words)?.len();
+        if job["do"] == "smaller" {
+            if after >= before {
+                return Err("This PDF is already as small as it gets without losing quality.".into());
+            }
+            same_pages(&shown()?, &Pdf::unlock(&part, password).map_err(|_| BROKEN)?)?;
+        }
         std::fs::rename(&part, &to).map_err(|_| "The file can't be written. It may be open in another program.")?;
         Ok((before, after))
     });
@@ -196,6 +213,22 @@ fn pictures(shown: &Pdf, to: &Path) -> Result<(u64, u64), String> {
         after += png.len() as u64;
     }
     Ok((0, after))
+}
+
+/// A smaller file is only kept when its pages look the same to the last dot.
+fn same_pages(old: &Pdf, new: &Pdf) -> Result<(), String> {
+    let pages = old.pages();
+    let step = pages.div_ceil(COMPARED).max(1) as usize;
+    let same = |i: u32| match (old.sheet(i, COMPARED_WIDTH), new.sheet(i, COMPARED_WIDTH)) {
+        (Some(a), Some(b)) => a.width == b.width && a.pixels == b.pixels,
+        (None, None) => true,
+        _ => false,
+    };
+    if new.pages() == pages && (0..pages).step_by(step).all(same) {
+        Ok(())
+    } else {
+        Err("This PDF can't be made smaller without changing how it looks.".into())
+    }
 }
 
 #[cfg(test)]
@@ -326,6 +359,24 @@ mod tests {
             assert!(blue(0.6, 0.6, 0.2, 0.2) > 20, "{turned}");
             assert_eq!(blue(0.0, 0.0, 1.0, 1.0), blue(0.59, 0.59, 0.22, 0.22), "{turned}");
         }
+    }
+
+    #[test]
+    fn makes_smaller_files_that_look_the_same() {
+        let folder = Folder::new("smaller");
+        let data = with(|doc, _| {
+            for _ in 0..3 {
+                doc.add_object(pdf_extract::Stream::new(dictionary! { "Unused" => true }, vec![7; 20_000]));
+            }
+        });
+        let from = folder.file("a.pdf", &data);
+        let to = folder.change(&from, json!({ "do": "smaller" })).unwrap();
+        assert!(to.metadata().unwrap().len() < 3000);
+        assert_eq!(text(&to), "Hello world");
+        let again = folder.0.join("b.pdf");
+        std::fs::copy(&to, &again).unwrap();
+        assert!(folder.change(&again, json!({ "do": "smaller" })).is_err());
+        assert!(!folder.0.join("changed.pdf.part").exists());
     }
 
     #[test]
