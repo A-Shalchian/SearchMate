@@ -750,6 +750,19 @@ fn browse_tabs_search_and_sleep() {
         until("out of the bin", || !a.ui.get_left_bin() && names(&a).len() == 4).await;
         std::fs::remove_dir_all(r.with_extension("bin")).unwrap();
 
+        a.pane().select(names(&a).iter().position(|n| n == "notes.txt").unwrap());
+        a.command("open-with");
+        assert!(a.ui.get_palette_open(), "it does not wait for the programs");
+        until("programs for a text file", || a.ui.get_palette_items().row_count() > 1).await;
+        assert!(a.ui.get_palette_items().row_data(0).unwrap().program);
+        until("icons", || a.ui.get_palette_items().row_data(0).unwrap().icon.size().width > 0).await;
+        for c in ["q", "q", "q"] {
+            press(&a, &[], c);
+        }
+        assert_eq!(a.ui.get_palette_items().row_count(), 1, "the way to the list of Windows is always there");
+        press(&a, &[], Key::Escape);
+        assert!(!a.ui.get_palette_open());
+
         press(&a, &[Key::Control], "k");
         assert!(a.ui.get_palette_open() && a.ui.get_palette_items().row_count() > 20);
         for c in ["a", "l", "p", "h", "a"] {

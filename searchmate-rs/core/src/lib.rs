@@ -28,6 +28,7 @@ pub mod ink;
 pub mod face;
 pub mod menus;
 pub mod metrics;
+pub mod openers;
 pub mod pages;
 pub mod phone;
 pub mod photo;

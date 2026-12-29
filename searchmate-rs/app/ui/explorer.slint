@@ -8,7 +8,7 @@ export struct Place { group: string, first: bool, folded: bool, glyph: string, l
 export struct Change { from: string, to: string }
 export struct MapBlock { x: length, y: length, w: length, h: length, name: string, size: string, hue: float, inner: bool, folder: bool }
 export struct ReportRow { title: string, detail: string, header: bool, can-pick: bool, picked: bool }
-export struct PaletteItem { title: string, detail: string, folder: bool }
+export struct PaletteItem { title: string, detail: string, folder: bool, program: bool, icon: image }
 
 component Dots inherits Rectangle {
     in property <int> mark;
@@ -555,6 +555,7 @@ export component Explorer inherits Window {
     callback seek(float);
 
     in property <bool> palette-open;
+    in property <string> palette-hint;
     in property <[PaletteItem]> palette-items;
     in-out property <int> palette-selected;
     in-out property <string> palette-text <=> palette-field.text;
@@ -1094,7 +1095,7 @@ export component Explorer inherits Window {
                     padding: 8px;
                     spacing: 6px;
                     Spoken { text: root.palette-open && root.palette-selected < root.palette-items.length ? root.palette-items[root.palette-selected].title : ""; }
-                    palette-field := Field { label: "Command"; placeholder: "Type a command or a folder name"; edited(t) => { root.palette-changed(t); } }
+                    palette-field := Field { label: root.palette-hint; placeholder: root.palette-hint; edited(t) => { root.palette-changed(t); } }
                     palette-list := ListView {
                         accessible-role: none;
                         height: clamp(root.palette-items.length, 1, 10) * 34px;
@@ -1114,7 +1115,8 @@ export component Explorer inherits Window {
                                 padding-left: 10px;
                                 padding-right: 14px;
                                 spacing: 12px;
-                                Glyph { accessible-role: none; width: 16px; text: item.folder ? "\u{e8b7}" : "\u{e756}"; opacity: 0.6; }
+                                if !item.program: Glyph { accessible-role: none; width: 16px; text: item.folder ? "\u{e8b7}" : "\u{e756}"; opacity: 0.6; }
+                                if item.program: Image { accessible-role: none; width: 16px; source: item.icon; image-fit: contain; }
                                 Text { accessible-role: none; text: item.title; color: Theme.ink(0.92); vertical-alignment: center; }
                                 Text { accessible-role: none; horizontal-stretch: 1; text: item.detail; color: Theme.ink(0.44); font-size: 11.5 * Theme.px; overflow: elide; horizontal-alignment: TextHorizontalAlignment.right; vertical-alignment: center; }
                             }

@@ -1,6 +1,9 @@
+use crate::rows::to_thumbnail;
 use crate::{App, PaletteItem, on_ui_thread, tab};
-use searchmate_core::{places, score_name, system};
-use slint::{ModelRc, SharedString, VecModel};
+use searchmate_core::icon::Rgba;
+use searchmate_core::openers::{self, Opener};
+use searchmate_core::{places, score_name, system, verbs};
+use slint::{Image, ModelRc, SharedString, VecModel};
 use std::path::PathBuf;
 
 const MAX_SHOWN: usize = 40;
@@ -74,11 +77,26 @@ const COMMANDS: &[(&str, &str, &str)] = &[
 pub enum Choice {
     Command(&'static str),
     Folder(PathBuf),
+    Program(Opener),
+    WindowsList,
+}
+
+/// The file that the palette shows programs for.
+pub struct Opening {
+    path: PathBuf,
+    /// Nothing until Windows has answered.
+    programs: Option<Vec<(Opener, Image)>>,
 }
 
 impl App {
     pub fn open_palette(&self) {
+        *self.opening.borrow_mut() = None;
+        self.show_palette("Type a command or a folder name");
+    }
+
+    fn show_palette(&self, hint: &str) {
         self.pane().stop_rename();
+        self.ui.set_palette_hint(hint.into());
         self.ui.set_palette_text(SharedString::new());
         self.ui.set_palette_open(true);
         self.palette_changed("");
@@ -87,13 +105,66 @@ impl App {
 
     pub fn close_palette(&self) {
         self.palette.borrow_mut().clear();
+        *self.opening.borrow_mut() = None;
         self.ui.set_palette_open(false);
         self.ui.set_palette_items(ModelRc::default());
         self.pane().ui.focus_list();
     }
 
+    pub fn open_with(&self) {
+        let Some(path) = self.pane().selected_paths().into_iter().next() else { return };
+        if path.is_dir() {
+            return self.with_windows("open this", verbs::open_with);
+        }
+        *self.opening.borrow_mut() = Some(Opening { path: path.clone(), programs: None });
+        self.show_palette(&format!("Open {} with", tab::title(&path)));
+        std::thread::spawn(move || {
+            let found = openers::list(&path);
+            let (file, programs) = (path.clone(), found.iter().map(|o| (o.clone(), None)).collect());
+            on_ui_thread(move |app| app.programs_found(file, programs));
+            let programs = found.into_iter().map(|o| (o.clone(), openers::icon(&o))).collect();
+            on_ui_thread(move |app| app.programs_found(path, programs));
+        });
+    }
+
+    /// Comes twice: at once with the names, then with the icons.
+    fn programs_found(&self, path: PathBuf, programs: Vec<(Opener, Option<Rgba>)>) {
+        match &mut *self.opening.borrow_mut() {
+            Some(opening) if opening.path == path => {
+                let shown = |icon: Option<Rgba>| icon.as_ref().map(to_thumbnail).unwrap_or_default();
+                opening.programs = Some(programs.into_iter().map(|(o, icon)| (o, shown(icon))).collect());
+            }
+            _ => return,
+        }
+        let picked = self.ui.get_palette_selected();
+        self.palette_changed(&self.ui.get_palette_text());
+        self.ui.invoke_pick_palette(picked.min(self.palette.borrow().len() as i32 - 1));
+    }
+
+    fn list_programs(&self, opening: &Opening, terms: &[String]) {
+        let (mut choices, mut items) = (Vec::new(), Vec::new());
+        for (opener, icon) in opening.programs.iter().flatten() {
+            if terms.is_empty() || score_name(&opener.name.to_lowercase(), terms) > 0 {
+                let detail = if opener.is_default { "Default" } else { "" };
+                items.push(PaletteItem { title: opener.name.as_str().into(), detail: detail.into(), folder: false, program: true, icon: icon.clone() });
+                choices.push(Choice::Program(opener.clone()));
+            }
+        }
+        if opening.programs.is_some() {
+            let title = "More programs, or change the default\u{2026}";
+            items.push(PaletteItem { title: title.into(), detail: "Windows".into(), ..Default::default() });
+            choices.push(Choice::WindowsList);
+        }
+        *self.palette.borrow_mut() = choices;
+        self.ui.set_palette_items(ModelRc::new(VecModel::from(items)));
+        self.ui.invoke_pick_palette(0);
+    }
+
     pub fn palette_changed(&self, text: &str) {
         let terms: Vec<String> = text.to_lowercase().split_whitespace().map(str::to_owned).collect();
+        if let Some(opening) = &*self.opening.borrow() {
+            return self.list_programs(opening, &terms);
+        }
         let score = |name: &str| if terms.is_empty() { 1 } else { score_name(&name.to_lowercase(), &terms) };
         let main = system::is_main_explorer();
         let mut found: Vec<(u32, Choice, PaletteItem)> = Vec::new();
@@ -101,7 +172,7 @@ impl App {
             let title = if command == "main-explorer" && main { "Stop being the main file explorer" } else { title };
             let points = score(title);
             if points > 0 {
-                let item = PaletteItem { title: title.into(), detail: keys.into(), folder: false };
+                let item = PaletteItem { title: title.into(), detail: keys.into(), ..Default::default() };
                 found.push((points + 20, Choice::Command(command), item));
             }
         }
@@ -114,7 +185,7 @@ impl App {
                 let name = tab::title(&path);
                 let points = score(&name);
                 if points > 0 {
-                    let item = PaletteItem { title: name.into(), detail: path.to_string_lossy().as_ref().into(), folder: true };
+                    let item = PaletteItem { title: name.into(), detail: path.to_string_lossy().as_ref().into(), folder: true, ..Default::default() };
                     found.push((points, Choice::Folder(path), item));
                 }
             }
@@ -136,10 +207,20 @@ impl App {
 
     pub fn run_palette(&self, i: usize) {
         let choice = self.palette.borrow().get(i).cloned();
+        let file = self.opening.borrow().as_ref().map(|o| o.path.clone());
         self.close_palette();
         match choice {
             Some(Choice::Command(name)) => self.command(name),
             Some(Choice::Folder(path)) => self.pane().go(path),
+            Some(Choice::WindowsList) => self.with_windows("open this", verbs::open_with),
+            Some(Choice::Program(opener)) => {
+                let Some(file) = file else { return };
+                std::thread::spawn(move || {
+                    if let Err(e) = openers::open(&file, &opener) {
+                        on_ui_thread(move |app| app.note(format!("Can't open this with {}. {e}", opener.name)));
+                    }
+                });
+            }
             None => {}
         }
     }
