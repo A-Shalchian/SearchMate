@@ -27,9 +27,6 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
 use windows_sys::Win32::UI::Shell::{FOLDERID_Screenshots, KF_FLAG_CREATE, SHGetKnownFolderPath};
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
-/// Stays in the background and takes a screenshot when Alt+Shift+S is pressed.
-const WAIT: &str = "--wait";
-
 struct Open {
     editor: Editor,
     back: Canvas,
@@ -40,9 +37,7 @@ thread_local! {
 }
 
 fn main() {
-    if std::env::args().nth(1).as_deref() == Some(WAIT) {
-        wait();
-    } else if alone("Local\\SearchMateSnap") {
+    if alone("Local\\SearchMateSnap") {
         unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
         if draw::start() {
             run();
@@ -52,29 +47,6 @@ fn main() {
 
 fn alone(name: &str) -> bool {
     unsafe { !CreateMutexW(null(), 0, wide(name).as_ptr()).is_null() && GetLastError() != ERROR_ALREADY_EXISTS }
-}
-
-/// Each screenshot runs in its own process, so that the waiting one stays small.
-fn wait() {
-    if !alone("Local\\SearchMateSnapWaiting") {
-        return;
-    }
-    unsafe {
-        if RegisterHotKey(null_mut(), 1, MOD_ALT | MOD_SHIFT | MOD_NOREPEAT, 'S' as u32) == 0 {
-            let text = wide("Another program already uses Alt+Shift+S, so the shortcut for screenshots does not work.");
-            MessageBoxW(null_mut(), text.as_ptr(), wide("SearchMate Snap").as_ptr(), MB_ICONINFORMATION);
-            return;
-        }
-        let mut msg = MSG::default();
-        while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
-            if msg.message == WM_HOTKEY
-                && let Ok(exe) = std::env::current_exe()
-                && let Ok(child) = std::process::Command::new(exe).spawn()
-            {
-                AllowSetForegroundWindow(child.id());
-            }
-        }
-    }
 }
 
 fn run() {

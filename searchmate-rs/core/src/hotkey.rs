@@ -6,11 +6,16 @@ pub struct Hotkey {
     _manager: GlobalHotKeyManager,
 }
 
-/// What every registered hotkey does. Only the first call counts.
-pub fn on_press(told: impl Fn() + Send + Sync + 'static) {
+fn number(spec: &str) -> Option<u32> {
+    spec.parse::<HotKey>().ok().map(|k| k.id())
+}
+
+/// Tells whether the pressed keys were `special`, or else any other registered hotkey. Only the first call counts.
+pub fn on_press(special: &str, told: impl Fn(bool) + Send + Sync + 'static) {
+    let special = number(special);
     GlobalHotKeyEvent::set_event_handler(Some(move |ev: GlobalHotKeyEvent| {
         if ev.state == HotKeyState::Pressed {
-            told();
+            told(Some(ev.id) == special);
         }
     }));
 }
@@ -22,4 +27,16 @@ pub fn register(spec: &str) -> Result<Hotkey, String> {
     let hotkey: HotKey = spec.parse().map_err(|e| format!("{e:?}"))?;
     manager.register(hotkey).map_err(|e| e.to_string())?;
     Ok(Hotkey { _manager: manager })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_same_keys_have_the_same_number() {
+        assert!(number(crate::config::SNAP_KEYS).is_some());
+        assert_eq!(number(crate::config::SNAP_KEYS), number("shift+alt+S"));
+        assert_ne!(number(crate::config::SNAP_KEYS), number("Control+Space"));
+    }
 }

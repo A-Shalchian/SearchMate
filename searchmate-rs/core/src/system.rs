@@ -153,6 +153,7 @@ pub fn open_settings() -> io::Result<()> {
 }
 
 /// The small programs next to SearchMate.exe.
+pub const SNAP: &str = "SearchMateSnap.exe";
 pub const TASKS: &str = "SearchMateTasks.exe";
 
 pub fn open_tool(name: &str) -> io::Result<()> {

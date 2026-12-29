@@ -77,6 +77,13 @@ fn connect(ui: &SettingsWindow) {
                 let _ = slint::invoke_from_event_loop(move || say(done));
             });
         }
+        "snap" => {
+            if on && hotkey::register(config::SNAP_KEYS).is_err() {
+                with_window(|ui| ui.set_snap(true));
+                return say(Err(std::io::Error::other("Another app already uses Alt+Shift+S. Close that app and try again.")));
+            }
+            save(config::SNAP, json!(on));
+        }
         key => save(key, json!(on)),
     });
     ui.on_set_choice(|key, i| match key.as_str() {
@@ -171,6 +178,7 @@ fn refresh(ui: &SettingsWindow) {
     ui.set_only_folders(config.only_folders);
     ui.set_remember(config.remember);
     ui.set_preview(config.preview);
+    ui.set_snap(config.snap);
     ui.set_recent_count(config.recent.len() as i32);
     ui.set_theme(config.theme as i32);
     ui.set_text_size(TEXT_SIZES.iter().position(|&s| s == config.text).unwrap_or(1) as i32);

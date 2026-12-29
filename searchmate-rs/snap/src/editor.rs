@@ -129,6 +129,7 @@ impl Editor {
         Area { x: bar.x + pad + side * i as i32, y: bar.y + pad, w: side - self.px(2.0), h: bar.h - pad * 2 }
     }
 
+    #[cfg(test)]
     pub fn spot(&self, which: Button) -> Option<Area> {
         let bar = self.bar(self.picked?);
         BUTTONS.iter().position(|b| b.0 == which).map(|i| self.button(bar, i))

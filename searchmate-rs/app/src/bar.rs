@@ -44,6 +44,7 @@ static SEARCH: AtomicU64 = AtomicU64::new(0);
 thread_local! {
     static TRAY: RefCell<Option<Tray>> = const { RefCell::new(None) };
     static KEYS: RefCell<Option<Hotkey>> = const { RefCell::new(None) };
+    static SNAP_KEYS: RefCell<Option<Hotkey>> = const { RefCell::new(None) };
     static CONFIG: RefCell<Config> = RefCell::new(config::load());
     static LOOK: Cell<Option<Look>> = const { Cell::new(None) };
     static APPS: RefCell<Vec<AppEntry>> = const { RefCell::new(Vec::new()) };
@@ -235,13 +236,14 @@ fn settings_changed(ui: &SearchWindow) {
     if (&old.paths, &old.excludes) != (&new.paths, &new.excludes) {
         start_indexing(&INDEX.with(IndexHandle::clone), ui.as_weak());
     }
-    if old.hotkey != new.hotkey {
+    if (&old.hotkey, old.snap) != (&new.hotkey, new.snap) {
         listen_for_keys();
     }
 }
 
 fn listen_for_keys() {
     KEYS.set(None);
+    SNAP_KEYS.set(None);
     let chosen = CONFIG.with_borrow(|c| c.hotkey.clone());
     let found = [chosen.as_str(), SECOND_HOTKEY].into_iter().find_map(|keys| Some((hotkey::register(keys).ok()?, keys)));
     let name = found.as_ref().map_or("no shortcut, another app uses it", |(_, keys)| keys);
@@ -251,6 +253,9 @@ fn listen_for_keys() {
         }
     });
     KEYS.set(found.map(|(key, _)| key));
+    if CONFIG.with_borrow(|c| c.snap) {
+        SNAP_KEYS.set(hotkey::register(config::SNAP_KEYS).ok());
+    }
 }
 
 fn hide(ui: &SearchWindow) {
@@ -580,7 +585,11 @@ pub fn run(hidden: bool) -> Result<(), slint::PlatformError> {
     });
 
     let weak = ui.as_weak();
-    hotkey::on_press(move || {
+    hotkey::on_press(config::SNAP_KEYS, move |snap| {
+        if snap && SNAP_KEYS.with_borrow(|k| k.is_some()) {
+            let _ = system::open_tool(system::SNAP);
+            return;
+        }
         let _ = weak.upgrade_in_event_loop(|ui| if ui.window().is_visible() { hide(&ui) } else { show(&ui) });
     });
 
@@ -593,6 +602,7 @@ pub fn run(hidden: bool) -> Result<(), slint::PlatformError> {
             TrayCommand::OpenExplorer => {
                 let _ = system::open_explorer(None);
             }
+            TrayCommand::Screenshot => drop(system::open_tool(system::SNAP)),
             TrayCommand::Tasks => drop(system::open_tool(system::TASKS)),
             TrayCommand::Settings => drop(system::open_settings()),
             TrayCommand::Startup => toggle_startup(),
