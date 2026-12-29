@@ -23,6 +23,7 @@ pub enum Theme {
 /// The names in the settings file. The first one is the usual gray.
 pub const COLORS: [&str; 6] = ["gray", "black", "blue", "purple", "green", "rose"];
 
+pub const SPACE_PREVIEW: &str = "spacePreview";
 pub const SNAP: &str = "screenshotKeys";
 pub const SNAP_KEYS: &str = "Alt+Shift+S";
 
@@ -51,6 +52,8 @@ pub struct Config {
     pub remember: bool,
     /// Whether the search bar shows what is in the selected file.
     pub preview: bool,
+    /// Whether Space shows the selected file on the desktop and in Windows Explorer.
+    pub space_preview: bool,
     /// Whether `SNAP_KEYS` takes a screenshot.
     pub snap: bool,
     /// Newest first.
@@ -227,6 +230,7 @@ fn parse(text: &str) -> Config {
         only_folders: all["onlyFolders"].as_bool().unwrap_or(false),
         remember: all["rememberSearches"].as_bool().unwrap_or(true),
         preview: all["preview"].as_bool().unwrap_or(false),
+        space_preview: all[SPACE_PREVIEW].as_bool().unwrap_or(false),
         snap: all[SNAP].as_bool().unwrap_or(false),
         recent: list("recentSearches"),
         update_shown: all["updateShown"].as_str().unwrap_or_default().to_owned(),

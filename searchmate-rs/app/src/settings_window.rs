@@ -4,7 +4,7 @@ use crate::{SettingsWindow, Theme};
 use searchmate_core::config::{self, Config, TEXT_SIZES};
 use searchmate_core::inbox::{self, Ask, Start};
 use searchmate_core::update::{self, Update};
-use searchmate_core::{actions, glass, hotkey, index, shell, system};
+use searchmate_core::{actions, glass, hotkey, index, shell, system, win_e};
 use serde_json::{Value, json};
 use slint::platform::Key;
 use slint::winit_030::{EventResult, WinitWindowAccessor};
@@ -78,6 +78,10 @@ fn connect(ui: &SettingsWindow) {
                 let done = system::use_as_main_explorer(on);
                 let _ = slint::invoke_from_event_loop(move || say(done));
             });
+        }
+        "space-preview" => {
+            save(config::SPACE_PREVIEW, json!(on));
+            win_e::setting_changed();
         }
         "snap" => {
             if on && hotkey::register(config::SNAP_KEYS).is_err() {
@@ -188,6 +192,7 @@ fn refresh(ui: &SettingsWindow) {
     ui.set_remember(config.remember);
     ui.set_preview(config.preview);
     ui.set_snap(config.snap);
+    ui.set_space_preview(config.space_preview);
     ui.set_photos(system::is_offered_for_photos());
     ui.set_recent_count(config.recent.len() as i32);
     ui.set_theme(config.theme as i32);

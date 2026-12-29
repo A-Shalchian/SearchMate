@@ -11,9 +11,12 @@ use windows::Win32::System::Variant::VARIANT;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     HOT_KEY_MODIFIERS, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_KEYUP, RegisterHotKey, SendInput, VIRTUAL_KEY,
 };
-use windows::Win32::UI::Shell::{Folder2, IShellFolderViewDual, IShellWindows, IWebBrowser2, ShellWindows};
+use windows::Win32::System::Com::IServiceProvider;
+use windows::Win32::UI::Shell::{
+    Folder2, IShellBrowser, IShellFolderViewDual, IShellWindows, IWebBrowser2, SID_STopLevelBrowser, SWC_DESKTOP, SWFO_NEEDDISPATCH, ShellWindows,
+};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, EnumWindows, DefWindowProcW, DispatchMessageW, FindWindowW, GetClassNameW,
+    CreateWindowExW, EnumWindows, DefWindowProcW, DispatchMessageW, FindWindowExW, FindWindowW, GetClassNameW, GetForegroundWindow,
     GetMessageW, GetWindowTextLengthW, GetWindowThreadProcessId, RegisterClassW, WNDCLASSW,
     HSHELL_WINDOWCREATED, IsWindowVisible, MSG, PM_REMOVE, PeekMessageW, PostMessageW, RegisterShellHookWindow, RegisterWindowMessageW,
     SW_HIDE, SW_SHOW, SetForegroundWindow, ShowWindow, WINDOW_EX_STYLE, WM_APP, WM_HOTKEY, WS_POPUP,
@@ -175,6 +178,29 @@ fn find(window: HWND) -> windows::core::Result<Option<(IWebBrowser2, IShellFolde
         let view: IShellFolderViewDual = browser.Document()?.cast()?;
         let path = view.Folder()?.cast::<Folder2>()?.Self_()?.Path()?.to_string();
         Ok(Some((browser.clone(), view, path)))
+    }
+}
+
+/// The file that is selected on the desktop or in the front window of Windows Explorer.
+pub fn selected_in_front() -> Option<PathBuf> {
+    unsafe {
+        let front = GetForegroundWindow();
+        let all: IShellWindows = CoCreateInstance(&ShellWindows, None, CLSCTX_ALL).ok()?;
+        let browser = if is_explorer(front) {
+            let tab = FindWindowExW(Some(front), None, w!("ShellTabWindowClass"), None).ok();
+            let in_front = |b: &IWebBrowser2| {
+                let service: IServiceProvider = b.cast().ok()?;
+                let shell: IShellBrowser = service.QueryService(&SID_STopLevelBrowser).ok()?;
+                shell.GetWindow().ok()
+            };
+            let every = (0..all.Count().ok()?).filter_map(|i| all.Item(&VARIANT::from(i)).ok()?.cast::<IWebBrowser2>().ok());
+            let mut here = every.filter(|b| b.HWND().is_ok_and(|h| h.0 == front.0 as isize));
+            here.find(|b| tab.is_none() || in_front(b) == tab)?
+        } else {
+            let mut window = 0;
+            all.FindWindowSW(&VARIANT::from(0), &VARIANT::default(), SWC_DESKTOP, &mut window, SWFO_NEEDDISPATCH).ok()?.cast().ok()?
+        };
+        selected(&browser.Document().ok()?.cast().ok()?)
     }
 }
 
