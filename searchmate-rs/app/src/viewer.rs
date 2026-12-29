@@ -1,7 +1,8 @@
 use crate::look::{self, Look};
 use crate::preview::{self, Content};
 use crate::smooth::Wheel;
-use crate::{Theme, ViewerWindow, rows};
+use crate::rows::Rows;
+use crate::{Theme, ViewerWindow, count, listing, rows};
 use searchmate_core::inbox::{self, Ask, Start};
 use searchmate_core::pages::Pdf;
 use searchmate_core::photo::{self, Photo};
@@ -17,6 +18,8 @@ use std::time::Duration;
 const TICK: Duration = Duration::from_millis(250);
 /// After the last step of zooming the photo is read again, to be sharp at that size.
 const SHARPEN: Duration = Duration::from_millis(120);
+const ICON: f32 = 56.0;
+const ICON_THREADS: usize = 2;
 
 thread_local! {
     static VIEWER: RefCell<Option<Rc<Viewer>>> = const { RefCell::new(None) };
@@ -32,6 +35,10 @@ pub struct Viewer {
     turns: Cell<u8>,
     has: Cell<i32>,
     sharpen: Timer,
+    inside: Rc<Rows>,
+    icons_started: Cell<bool>,
+    /// The folders to go back to.
+    trail: RefCell<Vec<PathBuf>>,
 }
 
 fn with_viewer(f: impl FnOnce(&Rc<Viewer>)) {
@@ -50,7 +57,7 @@ pub fn run(path: PathBuf, only_one: bool) -> Result<(), slint::PlatformError> {
         inbox::start(inbox::VIEWER, &Ask::from_path(Some(&path)), |ask| {
             if let Ask::File(path) | Ask::Folder(path) = ask {
                 on_ui_thread(move |v| {
-                    v.show(path);
+                    v.show_new(path);
                     v.ui.window().with_winit_window(|w| glass::bring_forward(glass::hwnd(w)));
                 });
             }
@@ -75,7 +82,7 @@ pub fn run(path: PathBuf, only_one: bool) -> Result<(), slint::PlatformError> {
         }
         if let WindowEvent::DroppedFile(file) = event {
             let file = file.clone();
-            on_ui_thread(move |v| v.show(file));
+            on_ui_thread(move |v| v.show_new(file));
         }
         EventResult::Propagate
     });
@@ -83,7 +90,8 @@ pub fn run(path: PathBuf, only_one: bool) -> Result<(), slint::PlatformError> {
     #[cfg(feature = "shots")]
     crate::shots::follow(&viewer.ui, |word, rest| {
         with_viewer(|v| match word {
-            "show" => v.show(rest.into()),
+            "show" => v.show_new(rest.into()),
+            "inside" => v.open_inside(rest.parse().unwrap()),
             "zoom" => v.ui.invoke_zoom_to(rest.parse().unwrap(), 0.0, 0.0),
             _ => v.command(word),
         })
@@ -104,9 +112,14 @@ pub fn build() -> Result<Rc<Viewer>, slint::PlatformError> {
         turns: Cell::new(0),
         has: Cell::new(0),
         sharpen: Timer::default(),
+        inside: Rc::default(),
+        icons_started: Cell::new(false),
+        trail: RefCell::default(),
     });
+    viewer.ui.set_rows(viewer.inside.clone().into());
     VIEWER.set(Some(viewer.clone()));
     viewer.ui.on_command(|name| with_viewer(|v| v.command(&name)));
+    viewer.ui.on_open_inside(|row| with_viewer(|v| v.open_inside(row as usize)));
     viewer.ui.on_seek(|part| {
         with_viewer(|v| {
             if let Some(player) = &*v.player.borrow() {
@@ -142,11 +155,31 @@ impl Viewer {
         self.next_id()
     }
 
+    fn show_new(&self, path: PathBuf) {
+        self.trail.borrow_mut().clear();
+        self.show(path);
+    }
+
+    fn open_inside(&self, row: usize) {
+        if let Some(path) = self.inside.path(row) {
+            self.trail.borrow_mut().push(self.path.borrow().clone());
+            self.show(path);
+        }
+    }
+
+    fn back(&self) {
+        let last = self.trail.borrow_mut().pop();
+        if let Some(folder) = last {
+            self.show(folder);
+        }
+    }
+
     pub fn show(&self, path: PathBuf) {
         self.stop();
         self.turns.set(0);
         self.ui.set_name(crate::tab::title(&path).into());
         self.ui.set_problem(SharedString::new());
+        self.ui.set_can_go_back(!self.trail.borrow().is_empty());
         let known = self.beside.borrow().contains(&path);
         *self.path.borrow_mut() = path.clone();
         self.show_place();
@@ -168,6 +201,13 @@ impl Viewer {
         }
         std::thread::spawn(move || {
             shell::init_thread();
+            if path.is_dir() {
+                let items = listing::read(&path, false).map(|mut items| {
+                    listing::sort(&mut items, listing::SortBy::Name, true);
+                    items
+                });
+                return on_ui_thread(move |v| v.show_folder(id, path, items));
+            }
             let (info, content, media) = (preview::describe(&path), preview::read(&path), preview::plays(&path));
             on_ui_thread(move |v| v.show_content(id, info, content, media.then_some(path)));
         });
@@ -229,6 +269,9 @@ impl Viewer {
     }
 
     fn clear(&self) {
+        self.ui.set_folder(false);
+        self.ui.set_current(-1);
+        self.inside.set(PathBuf::new(), Rc::default());
         self.ui.set_photo_w(0);
         self.ui.set_photo_h(0);
         self.ui.set_zoom(1.0);
@@ -239,6 +282,41 @@ impl Viewer {
         self.ui.set_picture(Image::default());
         self.ui.set_text(SharedString::new());
         self.ui.set_code(ModelRc::default());
+    }
+
+    fn show_folder(&self, id: u64, path: PathBuf, items: std::io::Result<Vec<listing::Item>>) {
+        if self.id.get() != id {
+            return;
+        }
+        self.clear();
+        self.ui.set_folder(true);
+        let Ok(items) = items else {
+            return self.ui.set_problem("SearchMate can't look inside this folder.".into());
+        };
+        self.ui.set_info(count(items.len(), "item").into());
+        if items.is_empty() {
+            return self.ui.set_problem("This folder is empty".into());
+        }
+        self.start_icons();
+        self.inside.set_icon_px((ICON * self.ui.window().scale_factor()).round() as u32);
+        self.inside.set(path, Rc::new(items));
+    }
+
+    fn start_icons(&self) {
+        if self.icons_started.replace(true) {
+            return;
+        }
+        for _ in 0..ICON_THREADS {
+            let queue = self.inside.queue();
+            std::thread::spawn(move || {
+                shell::init_thread();
+                loop {
+                    let key = queue.next();
+                    let icon = shell::thumbnail(&key.path, key.px);
+                    on_ui_thread(move |v| v.inside.icon_ready(key, icon));
+                }
+            });
+        }
     }
 
     fn show_content(&self, id: u64, info: String, content: Content, media: Option<PathBuf>) {
@@ -331,6 +409,7 @@ impl Viewer {
                 self.stop();
                 let _ = slint::quit_event_loop();
             }
+            "back" => self.back(),
             "previous" => self.step(-1),
             "next" => self.step(1),
             "previous-page" => self.turn_page(-1),

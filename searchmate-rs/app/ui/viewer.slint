@@ -1,6 +1,66 @@
-import { Palette } from "std-widgets.slint";
+import { ListView, Palette } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { PreviewBody, Span, TipLayer, ToolButton } from "parts.slint";
+import { Row } from "explorer.slint";
+
+component FolderView inherits Rectangle {
+    in property <[Row]> rows;
+    in property <int> columns;
+    in-out property <int> current;
+    callback open(int);
+    property <length> line: 76px + 36 * Theme.px;
+    changed current => {
+        if (root.current >= 0) {
+            let top = floor(root.current / root.columns) * root.line;
+            list.content-y = clamp(list.content-y, min(0px, list.visible-height - top - root.line), -top);
+        }
+    }
+    list := ListView {
+        accessible-role: none;
+        for line in ceil(root.rows.length / root.columns): Rectangle {
+            height: root.line;
+            for column in root.columns: Rectangle {
+                property <int> i: line * root.columns + column;
+                property <Row> item: root.rows[i];
+                property <length> slot: (parent.width - 14px) / root.columns;
+                visible: i < root.rows.length;
+                x: column * slot;
+                width: slot;
+                Rectangle {
+                    width: parent.width - 4px;
+                    height: parent.height - 4px;
+                    border-radius: 5px;
+                    background: i == root.current ? Theme.ink(0.13) : touch.has-hover ? Theme.ink(0.05) : transparent;
+                    accessible-role: list-item;
+                    accessible-label: item.name;
+                    accessible-description: item.modified + (item.size == "" ? "" : ", " + item.size);
+                    accessible-item-index: i;
+                    accessible-item-selectable: true;
+                    accessible-item-selected: i == root.current;
+                    accessible-action-default => { root.open(i); }
+                    touch := TouchArea {
+                        clicked => { root.current = i; }
+                        double-clicked => { root.open(i); }
+                    }
+                    Image { y: 8px; width: 56px; height: 56px; source: item.icon; image-fit: contain; }
+                    Text {
+                        accessible-role: none;
+                        x: 4px;
+                        y: 68px;
+                        width: parent.width - 8px;
+                        height: 34 * Theme.px;
+                        text: item.name;
+                        color: Theme.ink(0.87);
+                        font-size: 12 * Theme.px;
+                        horizontal-alignment: center;
+                        wrap: word-wrap;
+                        overflow: elide;
+                    }
+                }
+            }
+        }
+    }
+}
 
 export component ViewerWindow inherits Window {
     in property <string> name;
@@ -20,6 +80,12 @@ export component ViewerWindow inherits Window {
     in property <int> photo-w;
     in property <int> photo-h;
     in property <string> problem;
+    /// The rows are what is inside the folder.
+    in property <bool> folder;
+    in property <[Row]> rows;
+    in-out property <int> current: -1;
+    in property <bool> can-go-back;
+    property <int> columns: max(1, floor(root.area-w / 116px));
     /// 1 shows the whole photo.
     in-out property <float> zoom: 1;
     in-out property <length> off-x;
@@ -35,6 +101,7 @@ export component ViewerWindow inherits Window {
 
     callback command(string);
     callback seek(float);
+    callback open-inside(int);
     callback size-changed();
 
     title: root.name == "" ? "SearchMate" : root.name;
@@ -58,6 +125,10 @@ export component ViewerWindow inherits Window {
         root.keep-inside();
     }
 
+    function move(by: int) {
+        root.current = root.current < 0 ? 0 : clamp(root.current + by, 0, root.rows.length - 1);
+    }
+
     function keep-inside() {
         let spare-x = max(0px, (photo.width - area.width) / 2);
         let spare-y = max(0px, (photo.height - area.height) / 2);
@@ -70,6 +141,14 @@ export component ViewerWindow inherits Window {
     keys := FocusScope {
         key-pressed(e) => {
             if (e.text == Key.Escape || e.text == " ") { root.command("close"); return accept; }
+            if (e.text == Key.Backspace) { root.command("back"); return accept; }
+            if (root.folder && root.rows.length > 0) {
+                if (e.text == Key.LeftArrow) { root.move(-1); return accept; }
+                if (e.text == Key.RightArrow) { root.move(1); return accept; }
+                if (e.text == Key.UpArrow) { root.move(-root.columns); return accept; }
+                if (e.text == Key.DownArrow) { root.move(root.columns); return accept; }
+                if (e.text == Key.Return && root.current >= 0) { root.open-inside(root.current); return accept; }
+            }
             if (e.text == Key.LeftArrow) { root.command("previous"); return accept; }
             if (e.text == Key.RightArrow) { root.command("next"); return accept; }
             if (e.text == "+" || e.text == "=") { root.zoom-to(root.zoom * 1.25, 0px, 0px); return accept; }
@@ -89,6 +168,7 @@ export component ViewerWindow inherits Window {
         width: parent.width - 28px;
         height: 36px;
         spacing: 6px;
+        if root.can-go-back: ToolButton { label: "Back (Backspace)"; glyph: "\u{e72b}"; clicked => { root.command("back"); } }
         Text { horizontal-stretch: 1; text: root.name; color: Theme.ink(0.92); font-size: 14 * Theme.px; overflow: elide; vertical-alignment: center; }
         Text { text: root.info; color: Theme.ink(0.56); font-size: 12 * Theme.px; vertical-alignment: center; }
         if root.photo-w <= 0: ToolButton { label: "Open"; glyph: "\u{e8a7}"; clicked => { root.command("open"); } }
@@ -137,7 +217,18 @@ export component ViewerWindow inherits Window {
         }
     }
 
-    if root.photo-w <= 0: PreviewBody {
+    if root.folder: FolderView {
+        x: root.area-x;
+        y: root.area-y;
+        width: root.area-w;
+        height: root.height - root.area-y - 8px;
+        rows: root.rows;
+        columns: root.columns;
+        current <=> root.current;
+        open(i) => { root.open-inside(i); }
+    }
+
+    if root.photo-w <= 0 && !root.folder: PreviewBody {
         x: root.area-x;
         y: root.area-y;
         width: root.area-w;

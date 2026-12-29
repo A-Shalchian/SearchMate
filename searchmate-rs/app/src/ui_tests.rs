@@ -155,6 +155,23 @@ async fn the_viewer(folder: std::path::PathBuf) {
     until("and the next one works again", || v.ui.get_problem().is_empty() && size() == (60, 40)).await;
     v.show(folder.join("words.txt"));
     until("other files are shown too", || v.ui.get_text().contains("some words") && size() == (0, 0)).await;
+
+    std::fs::create_dir(folder.join("empty")).unwrap();
+    let inside = || v.ui.get_rows().iter().map(|r| r.name.to_string()).collect::<Vec<_>>();
+    v.show(folder.clone());
+    let all = ["empty", "photo 2.bmp", "photo 10.bmp", "photo 20.png", "words.txt"];
+    until("a folder shows what is inside", || v.ui.get_folder() && inside() == all && v.ui.get_info() == "5 items").await;
+    for _ in 0..3 {
+        key(&right);
+    }
+    let (enter, back): (SharedString, SharedString) = (Key::Return.into(), Key::Backspace.into());
+    key(&enter);
+    until("a photo in the folder", || size() == (60, 40) && v.ui.get_can_go_back() && !v.ui.get_folder()).await;
+    key(&back);
+    until("back in the folder", || inside() == all && !v.ui.get_can_go_back() && size() == (0, 0)).await;
+    key(&right);
+    key(&enter);
+    until("an empty folder says so", || v.ui.get_folder() && v.ui.get_problem().contains("empty") && inside().is_empty()).await;
     v.ui.hide().unwrap();
     std::fs::remove_dir_all(folder).unwrap();
 }
