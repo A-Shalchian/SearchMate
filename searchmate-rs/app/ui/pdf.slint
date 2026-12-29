@@ -1,0 +1,277 @@
+import { Palette } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { Field, TextButton, TipLayer, ToolButton } from "parts.slint";
+
+/// Places are inside the whole document, at the size it is shown now.
+export struct PdfPage { x: length, y: length, w: length, h: length, picture: image }
+/// Kind 0 is selected text, 1 a find, 2 the find that is looked at.
+export struct PdfMark { x: length, y: length, w: length, h: length, kind: int }
+
+export component PdfWindow inherits Window {
+    in property <string> name;
+    in property <[PdfPage]> pages;
+    in property <[PdfMark]> marks;
+    in property <int> count;
+    in property <int> page;
+    in property <float> zoom: 1;
+    in property <length> content-w;
+    in property <length> content-h;
+    in-out property <length> scroll-x;
+    in-out property <length> scroll-y;
+    in property <string> problem;
+    in property <string> note;
+    in property <bool> locked;
+    in property <bool> wrong-password;
+    in-out property <bool> finding;
+    in property <string> found;
+    out property <length> area-w: area.width;
+    out property <length> area-h: area.height;
+
+    callback command(string);
+    callback zoom-at(float, length, length);
+    callback view-changed();
+    callback area-changed();
+    callback press(length, length, bool);
+    callback drag(length, length);
+    callback double-press(length, length);
+    callback find(string);
+    callback go-to(string);
+    callback unlock(string);
+
+    title: root.name == "" ? "SearchMate" : root.name;
+    icon: @image-url("../../assets/explorer.png");
+    background: transparent;
+    preferred-width: 1000px;
+    preferred-height: 900px;
+    min-width: 480px;
+    min-height: 320px;
+    default-font-size: 13 * Theme.px;
+    forward-focus: keys;
+    init => { Palette.color-scheme = Theme.dark ? ColorScheme.dark : ColorScheme.light; }
+
+    public function scroll-to(x: length, y: length) {
+        root.scroll-x = clamp(x, 0px, max(0px, root.content-w - area.width));
+        root.scroll-y = clamp(y, 0px, max(0px, root.content-h - area.height));
+        root.view-changed();
+    }
+    public function scroll-by(x: length, y: length) { root.scroll-to(root.scroll-x + x, root.scroll-y + y); }
+    public function open-find() {
+        root.finding = true;
+        find-field.activate();
+    }
+    public function close-find() {
+        root.finding = false;
+        keys.focus();
+    }
+
+    Rectangle { background: Theme.back; }
+
+    keys := FocusScope {
+        key-pressed(e) => {
+            if (e.modifiers.control) {
+                if (e.text == "f") { root.open-find(); return accept; }
+                if (e.text == "c") { root.command("copy"); return accept; }
+                if (e.text == "a") { root.command("select-all"); return accept; }
+                if (e.text == "p") { root.command("print"); return accept; }
+                if (e.text == "w") { root.command("close"); return accept; }
+                if (e.text == "0") { root.command("fit"); return accept; }
+                if (e.text == "+" || e.text == "=") { root.command("larger"); return accept; }
+                if (e.text == "-") { root.command("smaller"); return accept; }
+                if (e.text == Key.Home) { root.scroll-to(0px, 0px); return accept; }
+                if (e.text == Key.End) { root.scroll-to(0px, root.content-h); return accept; }
+                return reject;
+            }
+            if (e.text == Key.Escape) { root.command("escape"); return accept; }
+            if (e.text == Key.F3) { root.command(e.modifiers.shift ? "find-previous" : "find-next"); return accept; }
+            if (e.text == Key.F11) { root.command("full-screen"); return accept; }
+            if (e.text == Key.PageDown || (e.text == " " && !e.modifiers.shift)) { root.scroll-by(0px, area.height * 0.9); return accept; }
+            if (e.text == Key.PageUp || e.text == " ") { root.scroll-by(0px, area.height * -0.9); return accept; }
+            if (e.text == Key.DownArrow) { root.scroll-by(0px, 60px); return accept; }
+            if (e.text == Key.UpArrow) { root.scroll-by(0px, -60px); return accept; }
+            if (e.text == Key.RightArrow) { root.command("next-page"); return accept; }
+            if (e.text == Key.LeftArrow) { root.command("previous-page"); return accept; }
+            if (e.text == Key.Home) { root.scroll-to(0px, 0px); return accept; }
+            if (e.text == Key.End) { root.scroll-to(0px, root.content-h); return accept; }
+            reject
+        }
+    }
+
+    HorizontalLayout {
+        x: 14px;
+        y: 8px;
+        width: parent.width - 28px;
+        height: 32px;
+        spacing: 6px;
+        Text { horizontal-stretch: 1; text: root.name; color: Theme.ink(0.92); font-size: 14 * Theme.px; overflow: elide; vertical-alignment: center; }
+        if root.count > 0: Rectangle {
+            width: 52 * Theme.px;
+            page-field := Field {
+                label: "Go to page";
+                text: root.page;
+                accepted(text) => { root.go-to(text); keys.focus(); }
+                changed focused => { if (!self.focused) { self.text = root.page; } }
+            }
+            property <int> shown: root.page;
+            changed shown => { if (!page-field.focused) { page-field.text = root.page; } }
+        }
+        if root.count > 0: Text { text: "of " + root.count; color: Theme.ink(0.69); vertical-alignment: center; }
+        if root.count > 0: ToolButton { label: "Smaller (Ctrl -)"; glyph: "\u{e71f}"; clicked => { root.command("smaller"); } }
+        if root.count > 0: Text { width: 44 * Theme.px; text: round(root.zoom * 100) + "%"; color: Theme.ink(0.69); font-size: 12 * Theme.px; horizontal-alignment: center; vertical-alignment: center; }
+        if root.count > 0: ToolButton { label: "Larger (Ctrl +)"; glyph: "\u{e8a3}"; clicked => { root.command("larger"); } }
+        if root.count > 0: ToolButton { label: "Fit the width (Ctrl 0)"; glyph: "\u{e9a6}"; clicked => { root.command("fit"); } }
+        if root.count > 0: ToolButton { label: "Find (Ctrl F)"; glyph: "\u{e721}"; clicked => { root.open-find(); } }
+        if root.count > 0: ToolButton { label: "Print (Ctrl P)"; glyph: "\u{e749}"; clicked => { root.command("print"); } }
+        ToolButton { label: "Show in folder"; glyph: "\u{e838}"; clicked => { root.command("folder"); } }
+    }
+
+    area := Rectangle {
+        x: 0px;
+        y: 48px;
+        width: root.width;
+        height: root.height - 48px;
+        clip: true;
+        background: Theme.shade(0.2);
+        changed width => { root.area-changed(); }
+        changed height => { root.area-changed(); }
+
+        for p in root.pages: Rectangle {
+            x: p.x - root.scroll-x;
+            y: p.y - root.scroll-y;
+            width: p.w;
+            height: p.h;
+            background: white;
+            Image { width: 100%; height: 100%; source: p.picture; image-fit: fill; accessible-role: image; accessible-label: root.name; }
+        }
+        for m in root.marks: Rectangle {
+            x: m.x - root.scroll-x;
+            y: m.y - root.scroll-y;
+            width: m.w;
+            height: m.h;
+            background: m.kind == 0 ? #3b82f655 : m.kind == 1 ? #facc1566 : #f9731699;
+        }
+
+        touch := TouchArea {
+            property <bool> selecting;
+            mouse-cursor: MouseCursor.text;
+            pointer-event(e) => {
+                if (e.button == PointerEventButton.left && e.kind == PointerEventKind.down) {
+                    keys.focus();
+                    self.selecting = true;
+                    root.press(self.mouse-x + root.scroll-x, self.mouse-y + root.scroll-y, e.modifiers.shift);
+                } else if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) {
+                    self.selecting = false;
+                }
+            }
+            moved => {
+                if (self.mouse-y < 0px) { root.scroll-by(0px, max(-40px, self.mouse-y)); }
+                if (self.mouse-y > self.height) { root.scroll-by(0px, min(40px, self.mouse-y - self.height)); }
+                root.drag(self.mouse-x + root.scroll-x, self.mouse-y + root.scroll-y);
+            }
+            double-clicked => { root.double-press(self.mouse-x + root.scroll-x, self.mouse-y + root.scroll-y); }
+            scroll-event(e) => {
+                if (e.modifiers.control) {
+                    root.zoom-at(pow(1.0025, e.delta-y / 1px), self.mouse-x, self.mouse-y);
+                } else if (e.modifiers.shift) {
+                    root.scroll-by(-e.delta-y - e.delta-x, 0px);
+                } else {
+                    root.scroll-by(-e.delta-x, -e.delta-y);
+                }
+                accept
+            }
+        }
+
+        if root.content-h > area.height: Rectangle {
+            property <length> long: max(36px, area.height * (area.height / root.content-h));
+            property <length> way: area.height - self.long;
+            x: parent.width - 14px;
+            width: 14px;
+            bar-touch := TouchArea {
+                property <length> held;
+                pointer-event(e) => {
+                    if (e.kind == PointerEventKind.down) {
+                        self.held = self.mouse-y >= thumb.y && self.mouse-y <= thumb.y + thumb.height ? self.mouse-y - thumb.y : thumb.height / 2;
+                        self.follow();
+                    }
+                }
+                moved => { self.follow(); }
+                function follow() {
+                    root.scroll-to(root.scroll-x, (self.mouse-y - self.held) / max(1px, parent.way) * (root.content-h - area.height));
+                }
+                scroll-event(e) => { root.scroll-by(0px, -e.delta-y); accept }
+            }
+            thumb := Rectangle {
+                x: bar-touch.has-hover || bar-touch.pressed ? 3px : 6px;
+                y: root.scroll-y / max(1px, root.content-h - area.height) * parent.way;
+                width: bar-touch.has-hover || bar-touch.pressed ? 8px : 5px;
+                height: parent.long;
+                border-radius: self.width / 2;
+                background: Theme.ink(bar-touch.pressed ? 0.6 : 0.4);
+            }
+        }
+    }
+
+    Rectangle {
+        visible: root.finding;
+        x: root.width - self.width - 22px;
+        y: 54px;
+        width: min(420px, root.width - 36px);
+        height: 44px;
+        border-radius: 8px;
+        border-width: 1px;
+        border-color: Theme.ink(0.16);
+        background: Theme.panel;
+        TouchArea { scroll-event(e) => { accept } }
+        FocusScope {
+            capture-key-pressed(e) => {
+                if (e.text == Key.Escape) { root.command("escape"); return accept; }
+                if (e.text == Key.F3 || e.text == Key.Return) { root.command(e.modifiers.shift ? "find-previous" : "find-next"); return accept; }
+                reject
+            }
+            HorizontalLayout {
+                padding: 6px;
+                spacing: 6px;
+                find-field := Field { horizontal-stretch: 1; placeholder: "Find in this PDF"; edited(text) => { root.find(text); } }
+                Text { text: root.found; color: Theme.ink(0.69); font-size: 12 * Theme.px; vertical-alignment: center; accessible-live-region: polite; }
+                ToolButton { label: "Previous (Shift Enter)"; glyph: "\u{e70e}"; clicked => { root.command("find-previous"); } }
+                ToolButton { label: "Next (Enter)"; glyph: "\u{e70d}"; clicked => { root.command("find-next"); } }
+                ToolButton { label: "Close"; glyph: "\u{e711}"; clicked => { root.command("escape"); } }
+            }
+        }
+    }
+
+    if root.problem != "": Text { width: root.width - 60px; wrap: word-wrap; horizontal-alignment: center; accessible-live-region: polite; text: root.problem; color: Theme.ink(0.69); }
+
+    if root.note != "": Rectangle {
+        y: root.height - self.height - 18px;
+        width: note-text.preferred-width + 28px;
+        height: 34px;
+        border-radius: 8px;
+        border-width: 1px;
+        border-color: Theme.ink(0.16);
+        background: Theme.panel;
+        note-text := Text { text: root.note; color: Theme.ink(0.87); accessible-live-region: polite; }
+    }
+
+    if root.locked: Rectangle {
+        width: min(340px, root.width - 40px);
+        height: 150px;
+        border-radius: 10px;
+        border-width: 1px;
+        border-color: Theme.ink(0.16);
+        background: Theme.panel;
+        VerticalLayout {
+            padding: 18px;
+            spacing: 10px;
+            Text { text: root.wrong-password ? "That password does not open it. Try again." : "This PDF needs a password."; color: Theme.ink(0.87); accessible-live-region: polite; }
+            word := Field {
+                label: "Password";
+                kind: InputType.password;
+                accepted(text) => { root.unlock(text); }
+                init => { self.activate(); }
+            }
+            HorizontalLayout { alignment: end; TextButton { text: "Open"; primary: true; clicked => { root.unlock(word.text); } } }
+        }
+    }
+
+    TipLayer { }
+}

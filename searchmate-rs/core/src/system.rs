@@ -15,6 +15,7 @@ pub const VIEW_ARG: &str = "--view";
 /// The same, but a window that is already open for this shows the new file.
 pub const PEEK_ARG: &str = "--peek";
 const PHOTO_CLASS: &str = "SearchMate.Photo";
+const PDF_CLASS: &str = "SearchMate.Pdf";
 const REGISTERED: &str = "Software\\RegisteredApplications";
 const ABILITIES: &str = "Software\\SearchMate\\Capabilities";
 const RUN: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
@@ -187,16 +188,19 @@ pub fn offer_for_photos(exe: &Path, on: bool) -> io::Result<()> {
     text((|| {
         let classes = CURRENT_USER.create(CLASSES)?;
         if on {
-            let class = classes.create(PHOTO_CLASS)?;
-            class.set_string("", "Photo")?;
-            class.create("shell\\open\\command")?.set_string("", format!("\"{}\" {VIEW_ARG} \"%1\"", exe.display()))?;
+            for (class, name) in [(PHOTO_CLASS, "Photo"), (PDF_CLASS, "PDF")] {
+                let class = classes.create(class)?;
+                class.set_string("", name)?;
+                class.create("shell\\open\\command")?.set_string("", format!("\"{}\" {VIEW_ARG} \"%1\"", exe.display()))?;
+            }
             let abilities = CURRENT_USER.create(ABILITIES)?;
             abilities.set_string("ApplicationName", NAME)?;
-            abilities.set_string("ApplicationDescription", "Fast file search, file explorer and photo viewer")?;
+            abilities.set_string("ApplicationDescription", "Fast file search, file explorer, photo viewer and PDF viewer")?;
             let kinds = abilities.create("FileAssociations")?;
             for kind in crate::photo::KINDS {
                 kinds.set_string(format!(".{kind}"), PHOTO_CLASS)?;
             }
+            kinds.set_string(".pdf", PDF_CLASS)?;
             return CURRENT_USER.create(REGISTERED)?.set_string(NAME, ABILITIES);
         }
         if is_offered_for_photos() {
@@ -205,8 +209,10 @@ pub fn offer_for_photos(exe: &Path, on: bool) -> io::Result<()> {
         if CURRENT_USER.open(ABILITIES).is_ok() {
             CURRENT_USER.remove_tree(ABILITIES)?;
         }
-        if classes.open(PHOTO_CLASS).is_ok() {
-            classes.remove_tree(PHOTO_CLASS)?;
+        for class in [PHOTO_CLASS, PDF_CLASS] {
+            if classes.open(class).is_ok() {
+                classes.remove_tree(class)?;
+            }
         }
         Ok(())
     })())?;

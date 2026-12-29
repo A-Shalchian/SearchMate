@@ -3,9 +3,26 @@ use std::path::Path;
 use windows::Data::Pdf::{PdfDocument, PdfPageRenderOptions};
 use windows::Storage::StorageFile;
 use windows::Storage::Streams::{DataReader, InMemoryRandomAccessStream};
-use windows::core::{HSTRING, Result};
+use windows::core::{GUID, HRESULT, HSTRING, Result};
+
+/// Windows saves pages as PNG if nothing else is asked for, and packing and unpacking that takes most of the time.
+const AS_BMP: GUID = GUID::from_u128(0x69be8bb4_d66d_47c8_865a_ed1589433782);
+const WRONG_PASSWORD: HRESULT = HRESULT(0x8007052Bu32 as i32);
 
 pub struct Pdf(PdfDocument);
+
+/// Rows from top to bottom, with red, green and blue for each pixel.
+pub struct Sheet {
+    pub pixels: Vec<u8>,
+    pub width: u32,
+    pub height: u32,
+}
+
+#[derive(Debug, PartialEq)]
+pub enum Refused {
+    NeedsPassword,
+    Damaged,
+}
 
 impl Pdf {
     pub fn open(path: &Path) -> Result<Pdf> {
@@ -13,12 +30,28 @@ impl Pdf {
         Ok(Pdf(PdfDocument::LoadFromFileAsync(&file)?.join()?))
     }
 
+    pub fn unlock(path: &Path, password: &str) -> std::result::Result<Pdf, Refused> {
+        let file = StorageFile::GetFileFromPathAsync(&HSTRING::from(path)).and_then(|f| f.join());
+        let opened = file.and_then(|f| PdfDocument::LoadFromFileWithPasswordAsync(&f, &HSTRING::from(password))?.join());
+        opened.map(Pdf).map_err(|e| if e.code() == WRONG_PASSWORD { Refused::NeedsPassword } else { Refused::Damaged })
+    }
+
+    /// Width and height at 96 dots per inch.
+    pub fn size(&self, i: u32) -> Option<(f32, f32)> {
+        let size = self.0.GetPage(i).and_then(|p| p.Size()).ok()?;
+        (size.Width > 0.0 && size.Height > 0.0).then_some((size.Width, size.Height))
+    }
+
+    pub fn sheet(&self, i: u32, width: u32) -> Option<Sheet> {
+        from_bmp(&self.page_file(i, width, Some(AS_BMP)).ok()?)
+    }
+
     pub fn pages(&self) -> u32 {
         self.0.PageCount().unwrap_or(0)
     }
 
     pub fn page(&self, i: u32, width: u32) -> Option<Rgba> {
-        let png = self.page_png(i, width).ok()?;
+        let png = self.page_file(i, width, None).ok()?;
         let mut decoder = png::Decoder::new(std::io::Cursor::new(png));
         decoder.set_transformations(png::Transformations::normalize_to_color8() | png::Transformations::ALPHA);
         let mut reader = decoder.read_info().ok()?;
@@ -28,11 +61,14 @@ impl Pdf {
         (pixels.len() == (info.width * info.height * 4) as usize).then_some(Rgba { pixels, width: info.width, height: info.height })
     }
 
-    fn page_png(&self, i: u32, width: u32) -> Result<Vec<u8>> {
+    fn page_file(&self, i: u32, width: u32, kind: Option<GUID>) -> Result<Vec<u8>> {
         let page = self.0.GetPage(i)?;
         let stream = InMemoryRandomAccessStream::new()?;
         let options = PdfPageRenderOptions::new()?;
         options.SetDestinationWidth(width)?;
+        if let Some(kind) = kind {
+            options.SetBitmapEncoderId(kind)?;
+        }
         page.RenderWithOptionsToStreamAsync(&stream, &options)?.join()?;
         let size = stream.Size()? as u32;
         let reader = DataReader::CreateDataReader(&stream.GetInputStreamAt(0)?)?;
@@ -41,6 +77,25 @@ impl Pdf {
         reader.ReadBytes(&mut data)?;
         Ok(data)
     }
+}
+
+fn from_bmp(file: &[u8]) -> Option<Sheet> {
+    let number = |at: usize| Some(i32::from_le_bytes(file.get(at..at + 4)?.try_into().ok()?));
+    let (start, width, height) = (number(10)? as usize, number(18)?, number(22)?);
+    let bytes = match u16::from_le_bytes(file.get(28..30)?.try_into().ok()?) {
+        24 => 3,
+        32 => 4,
+        _ => return None,
+    };
+    let (w, h) = (usize::try_from(width).ok().filter(|w| *w > 0)?, height.unsigned_abs() as usize);
+    let row = (w * bytes).next_multiple_of(4);
+    let data = file.get(start..start.checked_add(row.checked_mul(h)?)?)?;
+    let mut pixels = Vec::with_capacity(w * h * 3);
+    for y in 0..h {
+        let from = if height > 0 { h - 1 - y } else { y } * row;
+        pixels.extend(data[from..from + w * bytes].chunks_exact(bytes).flat_map(|p| [p[2], p[1], p[0]]));
+    }
+    Some(Sheet { pixels, width: w as u32, height: h as u32 })
 }
 
 #[cfg(test)]
@@ -80,6 +135,11 @@ mod tests {
         let page = pdf.page(0, 600).unwrap();
         assert_eq!((page.width, page.height), (600, 300));
         assert!(page.pixels.chunks_exact(4).any(|p| p[0] < 100) && page.pixels.chunks_exact(4).any(|p| p[0] > 250));
+        assert_eq!(pdf.size(0), Some((400.0 * 96.0 / 72.0, 200.0 * 96.0 / 72.0)));
+        let sheet = pdf.sheet(0, 600).unwrap();
+        assert_eq!((sheet.width, sheet.height, sheet.pixels.len()), (600, 300, 600 * 300 * 3));
+        let same = |(a, b): (&[u8], &[u8])| a[..3].iter().zip(b).all(|(a, b)| a.abs_diff(*b) < 3);
+        assert!(page.pixels.chunks_exact(4).zip(sheet.pixels.chunks_exact(3)).all(same), "both ways draw the same page");
         drop(pdf);
         std::fs::remove_file(file).unwrap();
     }

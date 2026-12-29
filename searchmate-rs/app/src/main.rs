@@ -25,12 +25,13 @@ mod shots;
 mod space_map;
 mod tab;
 mod viewer;
+mod pdf;
 
 use pane::{Pane, Reveal, Step};
 use drives::Scope;
 use searchmate_core::fileops::{self, Mode};
 use searchmate_core::inbox::{self, Ask, Inbox, Start};
-use searchmate_core::{actions, inside, dragdrop, drive, glass, icon::Rgba, idle, menus, metrics, places, recycle_bin, shell, system, verbs, winmenu};
+use searchmate_core::{actions, inside, dragdrop, drive, glass, icon::Rgba, idle, letters, menus, metrics, places, recycle_bin, shell, system, verbs, winmenu};
 use settings::Settings;
 use slint::platform::Key;
 use slint::winit_030::{EventResult, WinitWindowAccessor, winit::event::{MouseScrollDelta, WindowEvent}};
@@ -977,6 +978,10 @@ fn main() -> Result<(), slint::PlatformError> {
             let _ = drive::serve(id);
             return Ok(());
         }
+        [arg] if arg == letters::ARG => {
+            letters::serve();
+            return Ok(());
+        }
         [arg] if arg == inside::ARG => {
             inside::serve();
             return Ok(());
@@ -988,7 +993,11 @@ fn main() -> Result<(), slint::PlatformError> {
         [arg, rest @ ..] if arg == system::EXPLORER_ARG => return explorer(rest),
         [arg] if arg == system::SETTINGS_ARG => return settings_window::run(),
         [arg, path] if arg == system::VIEW_ARG || arg == system::PEEK_ARG => {
-            return viewer::run(system::path_from_arg(path), arg == system::PEEK_ARG);
+            let path = system::path_from_arg(path);
+            if arg == system::VIEW_ARG && pdf::is_pdf(&path) {
+                return pdf::run(path);
+            }
+            return viewer::run(path, arg == system::PEEK_ARG);
         }
         [arg, ..] if arg == NEW_WINDOW => return explorer(&args),
         [arg] if arg == "--undo-windows-settings" => {

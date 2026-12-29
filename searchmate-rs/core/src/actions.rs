@@ -81,9 +81,11 @@ pub fn open_terminal(path: &str) -> bool {
 }
 
 pub fn copy_path(path: &str) {
-    if let Ok(mut cb) = arboard::Clipboard::new() {
-        let _ = cb.set_text(path.to_owned());
-    }
+    copy_text(path);
+}
+
+pub fn copy_text(text: &str) -> bool {
+    arboard::Clipboard::new().and_then(|mut cb| cb.set_text(text)).is_ok()
 }
 
 pub enum Action {

@@ -323,9 +323,9 @@ export component SettingsWindow inherits Window {
                         Switch { label: "Preview with Space"; on: root.space-preview; toggled(on) => { root.set-switch("space-preview", on); } }
                     }
                     Line {
-                        label: "Open photos";
-                        note: "Windows then asks you to choose SearchMate for each kind of photo";
-                        Switch { label: "Open photos"; on: root.photos; toggled(on) => { root.set-switch("photos", on); } }
+                        label: "Open photos and PDFs";
+                        note: "Windows then asks you to choose SearchMate for each kind of file";
+                        Switch { label: "Open photos and PDFs"; on: root.photos; toggled(on) => { root.set-switch("photos", on); } }
                     }
                     Line {
                         label: "Version " + root.version;

@@ -99,6 +99,7 @@ export component Field inherits Rectangle {
     in-out property <string> text <=> input.text;
     in property <string> placeholder;
     in property <string> label: placeholder;
+    in property <InputType> kind: InputType.text;
     out property <bool> focused: input.has-focus;
     callback edited(string);
     callback accepted(string);
@@ -122,6 +123,7 @@ export component Field inherits Rectangle {
     }
     input := TextInput {
         accessible-label: root.label;
+        input-type: root.kind;
         x: 10px;
         width: parent.width - 20px;
         height: 100%;
