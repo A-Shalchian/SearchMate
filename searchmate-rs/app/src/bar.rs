@@ -624,6 +624,7 @@ pub fn run(hidden: bool) -> Result<(), slint::PlatformError> {
     });
     if !single::is_test_copy() {
         system::refresh_main_explorer();
+        system::refresh_offer();
         win_e::listen(|| drop(slint::invoke_from_event_loop(show_tray_state)));
         handover::listen();
     }

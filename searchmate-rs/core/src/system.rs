@@ -190,7 +190,17 @@ pub fn is_offered_for_photos() -> bool {
     CURRENT_USER.open(REGISTERED).and_then(|k| k.get_string(NAME)).is_ok()
 }
 
-/// Puts SearchMate in the list where Windows lets the user choose what opens photos. Only the user can make that choice.
+/// Older versions were offered for photos only, and an update does not turn the switch on again.
+pub fn refresh_offer() {
+    let has_pdf = CURRENT_USER.open(ABILITIES).and_then(|k| k.open("FileAssociations")).and_then(|k| k.get_string(".pdf")).is_ok();
+    if is_offered_for_photos() && !has_pdf {
+        if let Some(exe) = program() {
+            let _ = offer_for_photos(&exe, true);
+        }
+    }
+}
+
+/// Puts SearchMate in the list where Windows lets the user choose what opens photos and PDFs. Only the user can make that choice.
 pub fn offer_for_photos(exe: &Path, on: bool) -> io::Result<()> {
     text((|| {
         let classes = CURRENT_USER.create(CLASSES)?;
