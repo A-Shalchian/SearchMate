@@ -94,6 +94,36 @@ component Entry inherits Rectangle {
     }
 }
 
+component ShortcutButton inherits Rectangle {
+    in property <string> label;
+    in property <string> shortcut;
+    out property <bool> waiting: capture.has-focus;
+    callback keys(string, bool, bool, bool, bool);
+    width: 190px;
+    height: 32px;
+    border-radius: 5px;
+    border-width: 1px;
+    border-color: capture.has-focus ? Theme.accent : Theme.ink(0.14);
+    background: Theme.ink(0.05);
+    accessible-role: button;
+    accessible-label: root.label + ", " + root.shortcut + ". Press to change it.";
+    accessible-action-default => { capture.focus(); }
+    KeyButton { border-radius: 5px; clicked => { capture.focus(); } }
+    Text { accessible-role: none; text: capture.has-focus ? "Press keys…" : root.shortcut; color: Theme.ink(0.92); }
+    capture := FocusScope {
+        focus-on-tab-navigation: false;
+        key-pressed(e) => {
+            if (e.text == Key.Escape) {
+                self.clear-focus();
+            } else {
+                root.keys(e.text, e.modifiers.control, e.modifiers.shift, e.modifiers.alt, e.modifiers.meta);
+            }
+            accept
+        }
+    }
+    TouchArea { clicked => { capture.focus(); } }
+}
+
 export component SettingsWindow inherits Window {
     in property <string> hotkey;
     in property <string> hotkey-note;
@@ -111,6 +141,8 @@ export component SettingsWindow inherits Window {
     in property <bool> startup;
     in property <bool> main-explorer;
     in property <bool> snap;
+    in property <string> snap-keys;
+    in property <string> snap-note;
     in property <bool> space-preview;
     in property <bool> photos;
     in property <string> version;
@@ -124,6 +156,7 @@ export component SettingsWindow inherits Window {
     callback set-choice(string, int);
     callback set-position(string);
     callback keys(string, bool, bool, bool, bool);
+    callback snap-keys-pressed(string, bool, bool, bool, bool);
     callback add-folder();
     callback remove-folder(int);
     callback add-skipped(string);
@@ -169,31 +202,11 @@ export component SettingsWindow inherits Window {
                     title: "Search bar";
                     Line {
                         label: "Shortcut";
-                        note: capture.has-focus ? "Press the new keys now. Esc keeps the old ones." : root.hotkey-note;
-                        Rectangle {
-                            width: 190px;
-                            height: 32px;
-                            border-radius: 5px;
-                            border-width: 1px;
-                            border-color: capture.has-focus ? Theme.accent : Theme.ink(0.14);
-                            background: Theme.ink(0.05);
-                            accessible-role: button;
-                            accessible-label: "Shortcut, " + root.hotkey + ". Press to change it.";
-                            accessible-action-default => { capture.focus(); }
-                            KeyButton { border-radius: 5px; clicked => { capture.focus(); } }
-                            Text { accessible-role: none; text: capture.has-focus ? "Press keys…" : root.hotkey; color: Theme.ink(0.92); }
-                            capture := FocusScope {
-                                focus-on-tab-navigation: false;
-                                key-pressed(e) => {
-                                    if (e.text == Key.Escape) {
-                                        self.clear-focus();
-                                    } else {
-                                        root.keys(e.text, e.modifiers.control, e.modifiers.shift, e.modifiers.alt, e.modifiers.meta);
-                                    }
-                                    accept
-                                }
-                            }
-                            TouchArea { clicked => { capture.focus(); } }
+                        note: capture.waiting ? "Press the new keys now. Esc keeps the old ones." : root.hotkey-note;
+                        capture := ShortcutButton {
+                            label: "Shortcut";
+                            shortcut: root.hotkey;
+                            keys(text, ctrl, shift, alt, win) => { root.keys(text, ctrl, shift, alt, win); }
                         }
                     }
                     Line {
@@ -295,9 +308,14 @@ export component SettingsWindow inherits Window {
                         Switch { label: "Main file explorer"; on: root.main-explorer; toggled(on) => { root.set-switch("main-explorer", on); } }
                     }
                     Line {
-                        label: "Screenshots with Alt+Shift+S";
-                        note: "Drag over a part of the screen, or click a window. It is copied at once";
-                        Switch { label: "Screenshots with Alt+Shift+S"; on: root.snap; toggled(on) => { root.set-switch("snap", on); } }
+                        label: "Screenshots";
+                        note: snap-capture.waiting ? "Press the new keys now. Esc keeps the old ones." : root.snap-note != "" ? root.snap-note : "Drag over a part of the screen, or click a window. It is copied at once";
+                        snap-capture := ShortcutButton {
+                            label: "Shortcut for screenshots";
+                            shortcut: root.snap-keys;
+                            keys(text, ctrl, shift, alt, win) => { root.snap-keys-pressed(text, ctrl, shift, alt, win); }
+                        }
+                        Switch { label: "Screenshots"; on: root.snap; toggled(on) => { root.set-switch("snap", on); } }
                     }
                     Line {
                         label: "Preview with Space";

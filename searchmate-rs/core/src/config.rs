@@ -24,8 +24,8 @@ pub enum Theme {
 pub const COLORS: [&str; 6] = ["gray", "black", "blue", "purple", "green", "rose"];
 
 pub const SPACE_PREVIEW: &str = "spacePreview";
-pub const SNAP: &str = "screenshotKeys";
-pub const SNAP_KEYS: &str = "Alt+Shift+S";
+pub const SNAP: &str = "screenshots";
+pub const SNAP_KEYS: &str = "screenshotKeys";
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Glass {
@@ -54,8 +54,9 @@ pub struct Config {
     pub preview: bool,
     /// Whether Space shows the selected file on the desktop and in Windows Explorer.
     pub space_preview: bool,
-    /// Whether `SNAP_KEYS` takes a screenshot.
+    /// Whether `snap_keys` takes a screenshot.
     pub snap: bool,
+    pub snap_keys: String,
     /// Newest first.
     pub recent: Vec<String>,
     /// The newest version the user was already told about.
@@ -232,6 +233,7 @@ fn parse(text: &str) -> Config {
         preview: all["preview"].as_bool().unwrap_or(false),
         space_preview: all[SPACE_PREVIEW].as_bool().unwrap_or(false),
         snap: all[SNAP].as_bool().unwrap_or(false),
+        snap_keys: all[SNAP_KEYS].as_str().unwrap_or("F9").to_owned(),
         recent: list("recentSearches"),
         update_shown: all["updateShown"].as_str().unwrap_or_default().to_owned(),
     }

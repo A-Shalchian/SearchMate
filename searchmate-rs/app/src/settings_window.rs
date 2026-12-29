@@ -71,7 +71,7 @@ fn connect(ui: &SettingsWindow) {
     ui.on_set_switch(|key, on| match key.as_str() {
         "startup" => {
             let done = system::program().map(|exe| system::start_with_windows(&exe, on));
-            say(done.unwrap_or_else(|| Err(std::io::Error::other("SearchMate.exe is missing"))));
+            say(done.unwrap_or_else(|| Err(std::io::Error::other("A part of SearchMate is missing. Install it again."))));
         }
         "main-explorer" => {
             std::thread::spawn(move || {
@@ -84,15 +84,13 @@ fn connect(ui: &SettingsWindow) {
             win_e::setting_changed();
         }
         "snap" => {
-            if on && hotkey::register(config::SNAP_KEYS).is_err() {
-                with_window(|ui| ui.set_snap(true));
-                return say(Err(std::io::Error::other("Another app already uses Alt+Shift+S. Close that app and try again.")));
-            }
+            let taken = on && hotkey::register(&config::load().snap_keys).is_err();
+            with_window(|ui| ui.set_snap_note(if taken { TAKEN } else { "" }.into()));
             save(config::SNAP, json!(on));
         }
         "photos" => {
             let done = system::program().map(|exe| system::offer_for_photos(&exe, on));
-            say(done.unwrap_or_else(|| Err(std::io::Error::other("SearchMate.exe is missing"))));
+            say(done.unwrap_or_else(|| Err(std::io::Error::other("A part of SearchMate is missing. Install it again."))));
             if on {
                 actions::open("ms-settings:defaultapps?registeredAppUser=SearchMate");
             }
@@ -106,7 +104,8 @@ fn connect(ui: &SettingsWindow) {
         _ => save("textSize", json!(TEXT_SIZES[i as usize])),
     });
     ui.on_set_position(|spot| save("position", json!(spot.as_str())));
-    ui.on_keys(|text, ctrl, shift, alt, win| change_hotkey(&text, [ctrl, shift, alt, win]));
+    ui.on_keys(|text, ctrl, shift, alt, win| change_hotkey(&text, [ctrl, shift, alt, win], false));
+    ui.on_snap_keys_pressed(|text, ctrl, shift, alt, win| change_hotkey(&text, [ctrl, shift, alt, win], true));
     ui.on_add_folder(|| {
         let owner = WINDOW.with_borrow(|w| w.as_ref().and_then(|ui| ui.window().with_winit_window(|w| glass::hwnd(w)))).unwrap_or(0);
         std::thread::spawn(move || {
@@ -185,7 +184,9 @@ fn refresh(ui: &SettingsWindow) {
     }
     let config = config.unwrap_or_default();
     let list = |all: Vec<String>| ModelRc::new(VecModel::from(all.into_iter().map(SharedString::from).collect::<Vec<_>>()));
-    ui.set_hotkey(config.hotkey.replace("Control", "Ctrl").replace("Super", "Win").as_str().into());
+    let shown = |keys: &str| SharedString::from(keys.replace("Control", "Ctrl").replace("Super", "Win"));
+    ui.set_hotkey(shown(&config.hotkey));
+    ui.set_snap_keys(shown(&config.snap_keys));
     ui.set_folders(list(folders(&config).iter().map(|p| p.to_string_lossy().into_owned()).collect()));
     ui.set_skipped(list(config.excludes));
     ui.set_only_folders(config.only_folders);
@@ -233,20 +234,24 @@ fn hotkey_name(text: &str, [ctrl, shift, alt, win]: [bool; 4]) -> Result<Option<
     Ok(Some(parts.join("+")))
 }
 
-fn change_hotkey(text: &str, held: [bool; 4]) {
-    let note = |text: &str| with_window(|ui| ui.set_hotkey_note(text.into()));
+const TAKEN: &str = "Windows or another app uses these keys. Try others.";
+
+fn change_hotkey(text: &str, held: [bool; 4], snap: bool) {
+    let note = |text: &str| with_window(|ui| if snap { ui.set_snap_note(text.into()) } else { ui.set_hotkey_note(text.into()) });
     let name = match hotkey_name(text, held) {
         Ok(Some(name)) => name,
         Ok(None) => return,
         Err(why) => return note(why),
     };
     // Taken for a moment only, to see whether another app has these keys.
-    let free = name.eq_ignore_ascii_case(&config::load().hotkey) || hotkey::register(&name).is_ok();
+    let config = config::load();
+    let (key, now) = if snap { (config::SNAP_KEYS, config.snap.then_some(config.snap_keys)) } else { ("hotkey", Some(config.hotkey)) };
+    let free = now.is_some_and(|now| name.eq_ignore_ascii_case(&now)) || hotkey::register(&name).is_ok();
     if !free {
-        return note("Windows or another app uses these keys. Try others.");
+        return note(TAKEN);
     }
     note("");
-    save("hotkey", json!(name));
+    save(key, json!(name));
 }
 
 fn update_clicked() {

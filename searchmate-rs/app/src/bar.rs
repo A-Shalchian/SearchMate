@@ -236,7 +236,7 @@ fn settings_changed(ui: &SearchWindow) {
     if (&old.paths, &old.excludes) != (&new.paths, &new.excludes) {
         start_indexing(&INDEX.with(IndexHandle::clone), ui.as_weak());
     }
-    if (&old.hotkey, old.snap) != (&new.hotkey, new.snap) {
+    if (&old.hotkey, old.snap, &old.snap_keys) != (&new.hotkey, new.snap, &new.snap_keys) {
         listen_for_keys();
     }
 }
@@ -253,9 +253,8 @@ fn listen_for_keys() {
         }
     });
     KEYS.set(found.map(|(key, _)| key));
-    if CONFIG.with_borrow(|c| c.snap) {
-        SNAP_KEYS.set(hotkey::register(config::SNAP_KEYS).ok());
-    }
+    let snap = CONFIG.with_borrow(|c| c.snap.then(|| c.snap_keys.clone()));
+    SNAP_KEYS.set(snap.and_then(|keys| hotkey::register(&keys).ok()));
 }
 
 fn hide(ui: &SearchWindow) {
@@ -585,8 +584,8 @@ pub fn run(hidden: bool) -> Result<(), slint::PlatformError> {
     });
 
     let weak = ui.as_weak();
-    hotkey::on_press(config::SNAP_KEYS, move |snap| {
-        if snap && SNAP_KEYS.with_borrow(|k| k.is_some()) {
+    hotkey::on_press(move |number| {
+        if SNAP_KEYS.with_borrow(|k| k.as_ref().is_some_and(|k| k.number == number)) {
             let _ = system::open_tool(system::SNAP);
             return;
         }

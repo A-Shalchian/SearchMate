@@ -84,7 +84,7 @@ impl App {
 
         let toggle = Arc::new(AtomicBool::new(false));
         let t = toggle.clone();
-        hotkey::on_press("", move |_| {
+        hotkey::on_press(move |_| {
             t.store(true, Ordering::Release);
             ctx.request_repaint();
         });
