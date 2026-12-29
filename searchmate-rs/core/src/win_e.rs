@@ -6,8 +6,8 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, HOT_KEY_MODIFIERS, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_KEYUP, MOD_WIN, RegisterHotKey, SendInput,
     UnregisterHotKey, VIRTUAL_KEY,
 };
-use windows_sys::Win32::Foundation::{HANDLE, HWND, LPARAM, LRESULT, WAIT_FAILED, WPARAM};
-use windows_sys::Win32::System::Threading::{CreateEventW, INFINITE, SetEvent};
+use windows_sys::Win32::Foundation::{HANDLE, HWND, LPARAM, LRESULT, WAIT_FAILED, WAIT_TIMEOUT, WPARAM};
+use windows_sys::Win32::System::Threading::{CreateEventW, GetCurrentThread, SetEvent, SetThreadPriority, THREAD_PRIORITY_TIME_CRITICAL};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, GUITHREADINFO, GetClassNameW, GetForegroundWindow, GetGUIThreadInfo, GetWindowThreadProcessId, HC_ACTION, HHOOK, KBDLLHOOKSTRUCT, LLKHF_UP, MSG, MsgWaitForMultipleObjects, PM_REMOVE,
     PeekMessageW, QS_ALLINPUT, SetWindowsHookExW, UnhookWindowsHookEx, WH_KEYBOARD_LL, WM_HOTKEY,
@@ -24,6 +24,8 @@ const HOTKEY: i32 = 1;
 const SPACE: u32 = 0x20;
 const SPACE_HOTKEY: i32 = 3;
 const SPACE_NO_KEY: u16 = 0x98;
+/// Windows drops a listener that answers too late a few times, and does not say so. This is how often it is put back.
+const RENEW: u32 = 20_000;
 /// A space this soon after another key is part of a name that the user types to find a file.
 const TYPING: u32 = 900;
 /// Where Space means the selected file. Boxes for typing have other names.
@@ -108,6 +110,8 @@ pub fn setting_changed() {
 /// New Windows 11 versions skip the registry setting for Win+E, so the key itself is caught while this program runs.
 pub fn listen(changed_setting: impl Fn() + Send + 'static) {
     std::thread::spawn(move || {
+        // Windows waits for this thread at every key, also when other programs use the whole processor.
+        unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL) };
         let changed = event();
         let mut hook: HHOOK = null_mut();
         loop {
@@ -132,12 +136,18 @@ pub fn listen(changed_setting: impl Fn() + Send + 'static) {
                 }
             }
             loop {
-                match unsafe { MsgWaitForMultipleObjects(1, &changed, 0, INFINITE, QS_ALLINPUT) } {
+                match unsafe { MsgWaitForMultipleObjects(1, &changed, 0, RENEW, QS_ALLINPUT) } {
                     0 => {
                         changed_setting();
                         break;
                     }
                     WAIT_FAILED => return,
+                    WAIT_TIMEOUT => {
+                        if !hook.is_null() {
+                            let old = std::mem::replace(&mut hook, unsafe { SetWindowsHookExW(WH_KEYBOARD_LL, Some(key_pressed), null_mut(), 0) });
+                            unsafe { UnhookWindowsHookEx(old) };
+                        }
+                    }
                     _ => run_messages(),
                 }
             }

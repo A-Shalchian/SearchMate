@@ -145,7 +145,7 @@ fn swap(window: HWND) -> windows::core::Result<()> {
         return Ok(());
     }
     let _ = unsafe { ShowWindow(window, SW_HIDE) };
-    let target = target.map(|folder| Some(&folder).filter(|f| !is_bin(f)).and_then(|_| selected(&view)).unwrap_or(folder));
+    let target = target.map(|folder| Some(&folder).filter(|f| !is_bin(f)).and_then(|_| selected(&view, Path::is_file)).unwrap_or(folder));
     match system::open_explorer(target.as_deref()) {
         Ok(process) => {
             let closed = unsafe { browser.Quit() };
@@ -181,7 +181,7 @@ fn find(window: HWND) -> windows::core::Result<Option<(IWebBrowser2, IShellFolde
     }
 }
 
-/// The file that is selected on the desktop or in the front window of Windows Explorer.
+/// The file or folder that is selected on the desktop or in the front window of Windows Explorer.
 pub fn selected_in_front() -> Option<PathBuf> {
     unsafe {
         let front = GetForegroundWindow();
@@ -200,15 +200,15 @@ pub fn selected_in_front() -> Option<PathBuf> {
             let mut window = 0;
             all.FindWindowSW(&VARIANT::from(0), &VARIANT::default(), SWC_DESKTOP, &mut window, SWFO_NEEDDISPATCH).ok()?.cast().ok()?
         };
-        selected(&browser.Document().ok()?.cast().ok()?)
+        selected(&browser.Document().ok()?.cast().ok()?, Path::exists)
     }
 }
 
-fn selected(view: &IShellFolderViewDual) -> Option<PathBuf> {
+fn selected(view: &IShellFolderViewDual, wanted: impl Fn(&Path) -> bool) -> Option<PathBuf> {
     let started = Instant::now();
     while started.elapsed() < SELECTION {
         let file = unsafe { view.SelectedItems().and_then(|s| s.Item(&VARIANT::from(0))).and_then(|f| f.Path()) };
-        if let Some(file) = file.ok().map(|f| PathBuf::from(f.to_string())).filter(|f| f.is_file()) {
+        if let Some(file) = file.ok().map(|f| PathBuf::from(f.to_string())).filter(|f| wanted(f)) {
             return Some(file);
         }
         std::thread::sleep(STEP);
