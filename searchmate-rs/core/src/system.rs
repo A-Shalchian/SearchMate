@@ -152,6 +152,15 @@ pub fn open_settings() -> io::Result<()> {
     Ok(())
 }
 
+/// The small programs next to SearchMate.exe.
+pub const TASKS: &str = "SearchMateTasks.exe";
+
+pub fn open_tool(name: &str) -> io::Result<()> {
+    let process = std::process::Command::new(std::env::current_exe()?.with_file_name(name)).spawn()?.id();
+    unsafe { AllowSetForegroundWindow(process) };
+    Ok(())
+}
+
 /// Older versions had the file explorer in a program of its own, so what Windows starts may be out of date.
 pub fn refresh_main_explorer() {
     let old = || {

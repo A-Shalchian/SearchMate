@@ -593,6 +593,7 @@ pub fn run(hidden: bool) -> Result<(), slint::PlatformError> {
             TrayCommand::OpenExplorer => {
                 let _ = system::open_explorer(None);
             }
+            TrayCommand::Tasks => drop(system::open_tool(system::TASKS)),
             TrayCommand::Settings => drop(system::open_settings()),
             TrayCommand::Startup => toggle_startup(),
             TrayCommand::MainExplorer => toggle_main_explorer(),

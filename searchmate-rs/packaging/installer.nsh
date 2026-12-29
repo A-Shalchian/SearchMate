@@ -26,10 +26,13 @@
   ${If} $0 == 0
     Sleep 2000
   ${EndIf}
+  nsExec::Exec 'taskkill /im SearchMateTasks.exe'
+  Pop $0
 !macroend
 
 !macro customInstall
   !insertmacro explorerShortcut "$SMPROGRAMS\SearchMate Explorer.lnk"
+  CreateShortCut "$SMPROGRAMS\SearchMate Tasks.lnk" "$INSTDIR\SearchMateTasks.exe"
   StrCpy $0 "$APPDATA\Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar\SearchMate Explorer.lnk"
   ${If} ${FileExists} "$0"
     !insertmacro explorerShortcut "$0"
@@ -51,6 +54,9 @@
     ${EndIf}
     Sleep 500
   ${Loop}
+  nsExec::Exec 'taskkill /f /im SearchMateTasks.exe'
+  Pop $0
+  Delete "$INSTDIR\SearchMateTasks.exe"
   ${If} ${FileExists} "$INSTDIR\SearchMate License.txt"
     Delete "$INSTDIR\SearchMate License.txt"
   ${Else}
@@ -123,5 +129,6 @@ Var pid
   ${ifNot} ${isUpdated}
     ExecWait '"$INSTDIR\${APP_EXECUTABLE_FILENAME}" --undo-windows-settings'
     Delete "$SMPROGRAMS\SearchMate Explorer.lnk"
+    Delete "$SMPROGRAMS\SearchMate Tasks.lnk"
   ${endIf}
 !macroend

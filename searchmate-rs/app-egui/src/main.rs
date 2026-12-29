@@ -75,7 +75,7 @@ impl App {
                     let _ = searchmate_core::system::open_explorer(None);
                 }
                 // Only the Slint app has these settings.
-                TrayCommand::Settings | TrayCommand::Startup | TrayCommand::MainExplorer | TrayCommand::Update => {}
+                TrayCommand::Tasks | TrayCommand::Settings | TrayCommand::Startup | TrayCommand::MainExplorer | TrayCommand::Update => {}
             }
             c.request_repaint();
         })
