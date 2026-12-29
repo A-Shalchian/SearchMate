@@ -81,6 +81,7 @@ struct App {
     look: Cell<Option<look::Look>>,
     save_id: Cell<u64>,
     preview_id: Cell<u64>,
+    places_id: Cell<u64>,
     bulk: RefCell<Vec<(PathBuf, bool)>>,
     palette: RefCell<Vec<palette::Choice>>,
     player: RefCell<Option<searchmate_core::play::Player>>,
@@ -746,6 +747,8 @@ impl App {
         const MAX_USED: usize = 5;
         let Settings { pins, used, moved, no_bin, .. } = self.settings.borrow().clone();
         let phones = self.phones.borrow().clone();
+        let id = self.places_id.get() + 1;
+        self.places_id.set(id);
         std::thread::spawn(move || {
             shell::init_thread();
             let icon = |path: &Path| shell::path_icon(&path.to_string_lossy());
@@ -789,6 +792,10 @@ impl App {
                 found.push(Found { icon: None, ..plain("Phones", name, path) });
             }
             on_ui_thread(move |app| {
+                // An older list can be ready after a newer one.
+                if app.places_id.get() != id {
+                    return;
+                }
                 let folded = app.settings.borrow().folded.clone();
                 let mut last = "";
                 let items: Vec<Place> = found
@@ -871,6 +878,7 @@ fn build(settings: Settings, folder: Option<PathBuf>) -> Result<Rc<App>, slint::
         look: Cell::new(None),
         save_id: Cell::new(0),
         preview_id: Cell::new(0),
+        places_id: Cell::new(0),
         bulk: RefCell::default(),
         dragging: Cell::new(false),
         idle_id: Cell::new(0),
