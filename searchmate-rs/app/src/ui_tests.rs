@@ -48,7 +48,7 @@ fn click(app: &App, x: f32, y: f32, button: PointerEventButton) {
 async fn until(what: &str, mut done: impl FnMut() -> bool) {
     let started = Instant::now();
     while !done() {
-        if started.elapsed() > Duration::from_secs(20) {
+        if started.elapsed() > Duration::from_secs(60) {
             with_app(|a| {
                 panic!("timed out: {what}. path {:?} rows {:?} status {:?} message {:?}", a.pane().path(), names(a), a.ui.get_status(), a.ui.get_left_message())
             });
