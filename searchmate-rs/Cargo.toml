@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["core", "app", "app-egui"]
+members = ["core", "app", "app-egui", "snap"]
 
 [workspace.package]
 version = "1.5.1"
