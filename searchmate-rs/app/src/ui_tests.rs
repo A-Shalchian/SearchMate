@@ -446,7 +446,7 @@ fn browse_tabs_search_and_sleep() {
         until("undo bulk rename", || picked(&a) == ["new.txt", "notes.txt"]).await;
 
         a.command("new-file");
-        until("new file", || a.ui.get_left_rename_id() >= 0 && r.join("New file.txt").exists()).await;
+        until("new file", || a.ui.get_left_renaming() >= 0 && r.join("New file.txt").exists()).await;
         press(&a, &[], Key::Escape);
         press(&a, &[Key::Control], "z");
         until("undo new file", || !r.join("New file.txt").exists() && names(&a).len() == 4).await;
