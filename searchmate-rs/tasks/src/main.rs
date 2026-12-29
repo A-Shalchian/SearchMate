@@ -1,17 +1,23 @@
 #![windows_subsystem = "windows"]
 
+mod computer;
 mod list;
+mod program;
 #[cfg(test)]
 mod tests;
 
+use computer::Computer;
 use list::{Ended, Row, Sampler, Sort};
+use program::{About, Line};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::ptr::{null, null_mut};
 use windows_sys::Win32::Foundation::*;
 use windows_sys::Win32::Graphics::Dwm::{DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute};
 use windows_sys::Win32::Graphics::Gdi::*;
+use windows_sys::Win32::System::DataExchange::*;
 use windows_sys::Win32::System::LibraryLoader::*;
+use windows_sys::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock};
 use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
 use windows_sys::Win32::UI::Controls::*;
 use windows_sys::Win32::UI::HiDpi::GetDpiForWindow;
@@ -24,9 +30,14 @@ const FIND: i32 = 1;
 const LIST: i32 = 2;
 const END: i32 = 3;
 const PLACE: i32 = 4;
+const FACTS: i32 = 5;
+const COMPUTER: i32 = 6;
+const COPY: i32 = 7;
 const EVERY_MS: u32 = 1000;
 /// `SS_RIGHT | SS_CENTERIMAGE`, which the windows-sys crate does not have.
 const RIGHT_AND_MIDDLE: u32 = 0x202;
+/// Another program was chosen. The list tells it before it has changed the choice itself, so the panel follows a moment later.
+const CHOSEN: u32 = WM_APP;
 /// Opens a second window, while the first one is still closing.
 const AGAIN: &str = "--again";
 const BACK: [u32; 2] = [0x00ffffff, 0x001e1c1c];
@@ -39,7 +50,10 @@ struct State {
     list: HWND,
     end: HWND,
     total: HWND,
+    facts: HWND,
+    computer: HWND,
     font: HFONT,
+    bold: HFONT,
     back: HBRUSH,
     field: HBRUSH,
     dark: bool,
@@ -49,6 +63,11 @@ struct State {
     sort: Sort,
     backwards: bool,
     icons: HashMap<String, i32>,
+    about: Option<About>,
+    parts: Computer,
+    /// The lines of the panel, with long ones cut to its width.
+    lines: Vec<Line>,
+    whole: Vec<Line>,
     /// What the list asks for is copied here, because it reads the text after the answer.
     text: Vec<u16>,
 }
@@ -111,8 +130,9 @@ fn main() {
             return;
         }
         let px = |n: i32| n * GetDpiForWindow(window) as i32 / 96;
-        SetWindowPos(window, null_mut(), 0, 0, px(620), px(560), SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+        SetWindowPos(window, null_mut(), 0, 0, px(1020), px(660), SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
         ShowWindow(window, SW_SHOWNORMAL);
+        computer::watch();
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
             if !shortcut(&msg) && IsDialogMessageW(window, &msg) == 0 {
@@ -134,7 +154,7 @@ fn shortcut(msg: &MSG) -> bool {
     if msg.message != WM_KEYDOWN {
         return false;
     }
-    let Some((window, find, list)) = STATE.with_borrow(|s| s.as_ref().map(|s| (s.window, s.find, s.list))) else { return false };
+    let Some((window, find, list, facts)) = STATE.with_borrow(|s| s.as_ref().map(|s| (s.window, s.find, s.list, s.facts))) else { return false };
     let ctrl = unsafe { GetKeyState(VK_CONTROL as i32) } < 0;
     unsafe {
         match msg.wParam as u16 {
@@ -143,8 +163,10 @@ fn shortcut(msg: &MSG) -> bool {
                 SendMessageW(find, EM_SETSEL, 0, -1);
             }
             VK_DELETE if msg.hwnd == list => end_selected(window),
+            VK_C if ctrl && msg.hwnd == facts => copy_facts(window),
             VK_DOWN if msg.hwnd == find => drop(SetFocus(list)),
             VK_ESCAPE if GetWindowTextLengthW(find) > 0 => drop(SetWindowTextW(find, [0].as_ptr())),
+            VK_ESCAPE if selected().is_some() => show_computer(),
             _ => return false,
         }
     }
@@ -164,17 +186,21 @@ fn create(window: HWND) {
         let total = child("STATIC", "", RIGHT_AND_MIDDLE, 0);
         let style = LVS_REPORT | LVS_OWNERDATA | LVS_SHOWSELALWAYS | LVS_SINGLESEL | LVS_SHAREIMAGELISTS;
         let list = child("SysListView32", "Programs", WS_TABSTOP | style, LIST);
+        let facts = child("SysListView32", "Details", WS_TABSTOP | LVS_REPORT | LVS_OWNERDATA | LVS_SINGLESEL | LVS_NOCOLUMNHEADER, FACTS);
+        let computer = child("BUTTON", "Show this computer", WS_TABSTOP, COMPUTER);
         let end = child("BUTTON", "End program", WS_TABSTOP, END);
-        SendMessageW(list, LVM_SETEXTENDEDLISTVIEWSTYLE, 0, (LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER) as LPARAM);
-        for (i, name) in ["Name", "CPU", "Memory"].iter().enumerate() {
-            let mut text = wide(name);
-            let column = LVCOLUMNW {
-                mask: LVCF_TEXT | LVCF_FMT,
-                fmt: if i == 0 { LVCFMT_LEFT } else { LVCFMT_RIGHT },
-                pszText: text.as_mut_ptr(),
-                ..std::mem::zeroed()
-            };
-            SendMessageW(list, LVM_INSERTCOLUMNW, i, &raw const column as LPARAM);
+        for (list, names) in [(list, &["Name", "CPU", "Memory", "Graphics", "Read and write"][..]), (facts, &["", ""])] {
+            SendMessageW(list, LVM_SETEXTENDEDLISTVIEWSTYLE, 0, (LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER) as LPARAM);
+            for (i, name) in names.iter().enumerate() {
+                let mut text = wide(name);
+                let column = LVCOLUMNW {
+                    mask: LVCF_TEXT | LVCF_FMT,
+                    fmt: if i == 0 || list == facts { LVCFMT_LEFT } else { LVCFMT_RIGHT },
+                    pszText: text.as_mut_ptr(),
+                    ..std::mem::zeroed()
+                };
+                SendMessageW(list, LVM_INSERTCOLUMNW, i, &raw const column as LPARAM);
+            }
         }
         let mut info = SHFILEINFOW::default();
         let images = SHGetFileInfoW(wide(".exe").as_ptr(), 0x80, &mut info, size_of::<SHFILEINFOW>() as u32, SHGFI_SYSICONINDEX | SHGFI_SMALLICON | SHGFI_USEFILEATTRIBUTES);
@@ -186,7 +212,10 @@ fn create(window: HWND) {
             list,
             end,
             total,
+            facts,
+            computer,
             font: null_mut(),
+            bold: null_mut(),
             back: CreateSolidBrush(BACK[dark as usize]),
             field: CreateSolidBrush(FIELD[dark as usize]),
             dark,
@@ -196,6 +225,10 @@ fn create(window: HWND) {
             sort: Sort::Memory,
             backwards: false,
             icons: HashMap::new(),
+            about: None,
+            parts: Computer::default(),
+            lines: Vec::new(),
+            whole: Vec::new(),
             text: Vec::new(),
         }));
         paint_colors();
@@ -211,15 +244,17 @@ fn paint_colors() {
         let on = s.dark as i32;
         unsafe {
             DwmSetWindowAttribute(s.window, DWMWA_USE_IMMERSIVE_DARK_MODE as u32, (&raw const on).cast(), 4);
-            for control in [s.list, s.end, s.find] {
+            for control in [s.list, s.facts, s.computer, s.end, s.find] {
                 SetWindowTheme(control, wide(if s.dark { "DarkMode_Explorer" } else { "Explorer" }).as_ptr(), null());
             }
             let header = SendMessageW(s.list, LVM_GETHEADER, 0, 0) as HWND;
             SetWindowTheme(header, wide(if s.dark { "DarkMode_ItemsView" } else { "ItemsView" }).as_ptr(), null());
             let (back, ink) = (BACK[s.dark as usize] as LPARAM, INK[s.dark as usize] as LPARAM);
-            SendMessageW(s.list, LVM_SETBKCOLOR, 0, back);
-            SendMessageW(s.list, LVM_SETTEXTBKCOLOR, 0, back);
-            SendMessageW(s.list, LVM_SETTEXTCOLOR, 0, ink);
+            for list in [s.list, s.facts] {
+                SendMessageW(list, LVM_SETBKCOLOR, 0, back);
+                SendMessageW(list, LVM_SETTEXTBKCOLOR, 0, back);
+                SendMessageW(list, LVM_SETTEXTCOLOR, 0, ink);
+            }
         }
     });
 }
@@ -243,29 +278,45 @@ unsafe extern "system" fn list_proc(hwnd: HWND, message: u32, w: WPARAM, l: LPAR
 }
 
 fn layout(window: HWND) {
-    let Some((find, list, end, total, old)) = STATE.with_borrow(|s| s.as_ref().map(|s| (s.find, s.list, s.end, s.total, s.font))) else { return };
+    let Some((find, list, end, total, facts, computer, old)) =
+        STATE.with_borrow(|s| s.as_ref().map(|s| (s.find, s.list, s.end, s.total, s.facts, s.computer, [s.font, s.bold]))) else { return };
     unsafe {
         let mut r = RECT::default();
         GetClientRect(window, &mut r);
         let scale = GetDpiForWindow(window) as f32 / 96.0;
         let px = |n: i32| (n as f32 * scale).round() as i32;
-        let font = CreateFontW(-px(14), 0, 0, 0, 400, 0, 0, 0, DEFAULT_CHARSET as _, 0, 0, CLEARTYPE_QUALITY as _, 0, wide("Segoe UI Variable Text").as_ptr());
-        for control in [find, list, end, total] {
+        let font = |weight| CreateFontW(-px(14), 0, 0, 0, weight, 0, 0, 0, DEFAULT_CHARSET as _, 0, 0, CLEARTYPE_QUALITY as _, 0, wide("Segoe UI Variable Text").as_ptr());
+        let (font, bold) = (font(400), font(700));
+        for control in [find, list, end, total, facts, computer] {
             SendMessageW(control, WM_SETFONT, font as WPARAM, 1);
         }
-        DeleteObject(old);
-        STATE.with_borrow_mut(|s| s.as_mut().unwrap().font = font);
+        for old in old {
+            DeleteObject(old);
+        }
+        STATE.with_borrow_mut(|s| {
+            let s = s.as_mut().unwrap();
+            (s.font, s.bold) = (font, bold);
+        });
         let (pad, line, w, h) = (px(12), px(28), r.right, r.bottom);
         MoveWindow(find, pad + px(6), pad + px(4), px(220), line - px(8), 1);
         MoveWindow(total, pad + px(240), pad, (w - px(240) - pad * 2).max(0), line, 1);
-        MoveWindow(list, 0, pad * 2 + line, w, (h - pad * 4 - line * 2).max(0), 1);
+        let panel = if w > px(800) { (w * 2 / 5).min(px(480)) } else { 0 };
+        let (top, tall, left) = (pad * 2 + line, (h - pad * 4 - line * 2).max(0), w - panel);
+        MoveWindow(list, 0, top, left, tall, 1);
+        MoveWindow(facts, left + pad, top, (panel - pad).max(0), tall, 1);
+        ShowWindow(facts, if panel > 0 { SW_SHOWNA } else { SW_HIDE });
+        MoveWindow(computer, w - pad * 2 - px(280), h - pad - line, px(160), line, 1);
         MoveWindow(end, w - pad - px(120), h - pad - line, px(120), line, 1);
         let bar = GetSystemMetrics(SM_CXVSCROLL);
-        for (i, width) in [(w - px(210) - bar).max(px(120)), px(90), px(120)].into_iter().enumerate() {
+        for (i, width) in [(left - px(360) - bar).max(px(120)), px(70), px(90), px(80), px(120)].into_iter().enumerate() {
             SendMessageW(list, LVM_SETCOLUMNWIDTH, i, width as LPARAM);
+        }
+        for (i, width) in [px(150), (panel - pad - px(150) - bar).max(0)].into_iter().enumerate() {
+            SendMessageW(facts, LVM_SETCOLUMNWIDTH, i, width as LPARAM);
         }
         InvalidateRect(window, null(), 1);
     }
+    show_facts();
 }
 
 fn selected() -> Option<Row> {
@@ -285,6 +336,10 @@ fn refresh(sample: bool) {
         let s = s.as_mut().unwrap();
         if sample {
             s.last = s.sampler.sample();
+            let live = computer::live();
+            for (raw, _) in &mut s.last {
+                raw.gpu = live.gpu_of.get(&raw.pid).copied().unwrap_or(0.0);
+            }
         }
         s.rows = list::group(&s.last, words.trim());
         list::sort(&mut s.rows, s.sort, s.backwards);
@@ -307,6 +362,146 @@ fn refresh(sample: bool) {
         let text = format!("CPU {:.0}%     Memory {} of {}", cpu.min(100.0), list::size(used), list::size(all));
         SetWindowTextW(total, wide(&text).as_ptr());
     }
+    show_facts();
+}
+
+/// Fills the panel with what is known about the selected program, or else about the computer.
+fn show_facts() {
+    let row = selected();
+    let Some((facts, computer, end, font)) = STATE.with_borrow(|s| s.as_ref().map(|s| (s.facts, s.computer, s.end, s.font))) else { return };
+    unsafe {
+        for button in [computer, end] {
+            if IsWindowEnabled(button) != row.is_some() as i32 {
+                EnableWindow(button, row.is_some() as i32);
+            }
+        }
+        if IsWindowVisible(facts) == 0 {
+            return;
+        }
+        let width = SendMessageW(facts, LVM_GETCOLUMNWIDTH, 1, 0) as i32 - 14 * GetDpiForWindow(facts) as i32 / 96;
+        let (count, other) = STATE.with_borrow_mut(|s| {
+            let s = s.as_mut().unwrap();
+            let live = computer::live();
+            let main = row.as_ref().and_then(|row| program::main_process(row, &s.last));
+            let title = s.whole.first().cloned();
+            s.whole = match (&row, main) {
+                (Some(row), Some(main)) => {
+                    let about = match s.about.take() {
+                        Some(about) if about.process == (main.pid, main.started) => about,
+                        _ => About::read(row, main, &s.last),
+                    };
+                    let lines = about.lines(row, main, &s.last, &live.gpu_memory_of);
+                    s.about = Some(about);
+                    lines
+                }
+                _ => s.parts.lines(s.last.iter().map(|r| r.1).sum(), &live),
+            };
+            let dc = GetDC(facts);
+            let old = SelectObject(dc, font);
+            s.lines = s.whole.iter().flat_map(|line| fold(dc, line, width)).collect();
+            SelectObject(dc, old);
+            ReleaseDC(facts, dc);
+            (s.lines.len(), s.whole.first() != title.as_ref())
+        });
+        SendMessageW(facts, LVM_SETITEMCOUNT, count, (LVSICF_NOSCROLL | LVSICF_NOINVALIDATEALL) as LPARAM);
+        if other {
+            SendMessageW(facts, LVM_ENSUREVISIBLE, 0, 0);
+        }
+        InvalidateRect(facts, null(), 0);
+    }
+}
+
+/// Cuts a long value into lines that fit, at a space or a backslash where there is one.
+fn fold(dc: HDC, (label, value): &Line, width: i32) -> Vec<Line> {
+    let mut rest = &wide(value)[..];
+    rest = &rest[..rest.len() - 1];
+    let mut lines = Vec::new();
+    loop {
+        let (mut fits, mut size) = (0, SIZE::default());
+        unsafe { GetTextExtentExPointW(dc, rest.as_ptr(), rest.len() as i32, width, &mut fits, null_mut(), &mut size) };
+        let mut cut = (fits as usize).max(1);
+        if cut >= rest.len() {
+            cut = rest.len();
+        } else if let Some(gap) = rest[..cut].iter().rposition(|c| [b' ' as u16, b'\\' as u16].contains(c)).filter(|&gap| gap > cut / 3) {
+            cut = gap + 1;
+        }
+        lines.push((if lines.is_empty() { label.clone() } else { String::new() }, String::from_utf16_lossy(&rest[..cut])));
+        rest = &rest[cut..];
+        if rest.is_empty() {
+            return lines;
+        }
+    }
+}
+
+fn show_computer() {
+    let Some(list) = STATE.with_borrow(|s| s.as_ref().map(|s| s.list)) else { return };
+    unsafe {
+        let mut item: LVITEMW = std::mem::zeroed();
+        item.stateMask = LVIS_SELECTED;
+        SendMessageW(list, LVM_SETITEMSTATE, usize::MAX, &raw const item as LPARAM);
+        SetFocus(list);
+    }
+    show_facts();
+}
+
+fn copy_facts(window: HWND) {
+    let text = STATE.with_borrow(|s| s.as_ref().map(|s| s.whole.iter().map(|(label, value)| match (&label[..], &value[..]) {
+        (label, "") => format!("\r\n{label}\r\n"),
+        (label, value) => format!("{label}: {value}\r\n"),
+    }).collect::<String>()));
+    let text = wide(text.unwrap_or_default().trim());
+    unsafe {
+        if OpenClipboard(window) == 0 {
+            return;
+        }
+        EmptyClipboard();
+        let memory = GlobalAlloc(GMEM_MOVEABLE, text.len() * 2);
+        let place = GlobalLock(memory) as *mut u16;
+        if !place.is_null() {
+            std::ptr::copy_nonoverlapping(text.as_ptr(), place, text.len());
+            GlobalUnlock(memory);
+            const TEXT: u32 = 13;
+            SetClipboardData(TEXT, memory);
+        }
+        CloseClipboard();
+    }
+}
+
+fn answer_facts(info: &mut NMLVDISPINFOW) {
+    STATE.with_borrow_mut(|s| {
+        let Some(s) = s else { return };
+        let Some((label, value)) = s.lines.get(info.item.iItem as usize) else { return };
+        if info.item.mask & LVIF_TEXT != 0 {
+            s.text = wide(if info.item.iSubItem == 0 { label } else { value });
+            info.item.pszText = s.text.as_mut_ptr();
+        }
+    });
+}
+
+/// Headings are bold and take the whole width.
+unsafe fn draw_facts(draw: &NMLVCUSTOMDRAW) -> u32 {
+    let draw = &draw.nmcd;
+    if draw.dwDrawStage == CDDS_PREPAINT {
+        return CDRF_NOTIFYITEMDRAW;
+    }
+    let heading = STATE.with_borrow(|s| {
+        let s = s.as_ref()?;
+        let (label, value) = s.lines.get(draw.dwItemSpec)?;
+        (value.is_empty() && !label.is_empty()).then(|| (s.facts, wide(label), s.bold, s.back, s.dark))
+    });
+    let (CDDS_ITEMPREPAINT, Some((facts, text, bold, back, dark))) = (draw.dwDrawStage, heading) else { return CDRF_DODEFAULT };
+    unsafe {
+        let mut r = RECT { left: LVIR_BOUNDS as i32, ..Default::default() };
+        SendMessageW(facts, LVM_GETITEMRECT, draw.dwItemSpec, &raw mut r as LPARAM);
+        FillRect(draw.hdc, &r, back);
+        let old = SelectObject(draw.hdc, bold);
+        SetTextColor(draw.hdc, INK[dark as usize]);
+        SetBkMode(draw.hdc, TRANSPARENT as i32);
+        r.left += 6 * GetDpiForWindow(facts) as i32 / 96;
+        DrawTextW(draw.hdc, text.as_ptr(), -1, &mut r, DT_SINGLELINE | DT_BOTTOM | DT_END_ELLIPSIS | DT_NOPREFIX);
+        SelectObject(draw.hdc, old);
+    }
+    CDRF_SKIPDEFAULT
 }
 
 fn answer(info: &mut NMLVDISPINFOW) {
@@ -319,7 +514,10 @@ fn answer(info: &mut NMLVDISPINFOW) {
                 0 => row.name.clone(),
                 1 if row.cpu < 0.05 => "0%".into(),
                 1 => format!("{:.1}%", row.cpu),
-                _ => list::size(row.memory),
+                2 => list::size(row.memory),
+                3 if row.gpu < 0.05 => "0%".into(),
+                3 => format!("{:.1}%", row.gpu),
+                _ => list::rate(row.io),
             });
             info.item.pszText = s.text.as_mut_ptr();
         }
@@ -388,6 +586,17 @@ fn menu(window: HWND) {
     }
 }
 
+fn facts_menu(window: HWND) {
+    unsafe {
+        let mut at = POINT::default();
+        GetCursorPos(&mut at);
+        let menu = CreatePopupMenu();
+        AppendMenuW(menu, MF_STRING, COPY as usize, wide("Copy all details\tCtrl+C").as_ptr());
+        TrackPopupMenu(menu, TPM_RIGHTBUTTON, at.x, at.y, 0, window, null());
+        DestroyMenu(menu);
+    }
+}
+
 fn show_in_folder(window: HWND) {
     let Some(path) = selected().and_then(|r| r.pids.iter().find_map(|&p| list::path_of(p))) else {
         say(window, "Windows does not say where this program is.", MB_ICONINFORMATION);
@@ -400,7 +609,7 @@ fn show_in_folder(window: HWND) {
 fn sort_by(column: i32) {
     STATE.with_borrow_mut(|s| {
         let s = s.as_mut().unwrap();
-        let by = [Sort::Name, Sort::Cpu, Sort::Memory][column.clamp(0, 2) as usize];
+        let by = [Sort::Name, Sort::Cpu, Sort::Memory, Sort::Gpu, Sort::Io][column.clamp(0, 4) as usize];
         s.backwards = s.sort == by && !s.backwards;
         s.sort = by;
     });
@@ -419,7 +628,9 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
                 layout(hwnd);
             }
             WM_TIMER => {
-                if IsIconic(hwnd) == 0 {
+                let seen = IsIconic(hwnd) == 0;
+                computer::WATCHED.store(seen, std::sync::atomic::Ordering::SeqCst);
+                if seen {
                     refresh(true);
                 }
             }
@@ -440,10 +651,13 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
                     InvalidateRect(hwnd, null(), 1);
                 }
             }
+            CHOSEN => show_facts(),
             WM_COMMAND => match ((w & 0xffff) as i32, (w >> 16) as u32) {
                 (FIND, EN_CHANGE) => refresh(false),
                 (END, _) => end_selected(hwnd),
                 (PLACE, _) => show_in_folder(hwnd),
+                (COMPUTER, _) => show_computer(),
+                (COPY, _) => copy_facts(hwnd),
                 _ => {}
             },
             WM_NOTIFY => {
@@ -453,6 +667,14 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
                         LVN_GETDISPINFOW => answer(&mut *(l as *mut NMLVDISPINFOW)),
                         LVN_COLUMNCLICK => sort_by((*(l as *const NMLISTVIEW)).iSubItem),
                         NM_RCLICK => menu(hwnd),
+                        NM_CLICK | LVN_KEYDOWN => drop(PostMessageW(hwnd, CHOSEN, 0, 0)),
+                        _ => {}
+                    }
+                } else if about.idFrom == FACTS as usize {
+                    match about.code {
+                        LVN_GETDISPINFOW => answer_facts(&mut *(l as *mut NMLVDISPINFOW)),
+                        NM_CUSTOMDRAW => return draw_facts(&*(l as *const NMLVCUSTOMDRAW)) as LRESULT,
+                        NM_RCLICK => facts_menu(hwnd),
                         _ => {}
                     }
                 }

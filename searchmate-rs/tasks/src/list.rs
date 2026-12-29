@@ -17,6 +17,18 @@ pub struct Raw {
     pub cpu: u64,
     pub started: u64,
     pub memory: u64,
+    pub parent: u32,
+    pub threads: u32,
+    pub handles: u32,
+    pub priority: i32,
+    pub paused: bool,
+    pub working_set: u64,
+    pub committed: u64,
+    pub read: u64,
+    pub written: u64,
+    /// Bytes read and written in a second.
+    pub io: u64,
+    pub gpu: f32,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -26,6 +38,8 @@ pub struct Row {
     /// In percent of the whole computer.
     pub cpu: f32,
     pub memory: u64,
+    pub gpu: f32,
+    pub io: u64,
     /// The start of the first process, to be sure that a number was not given to another program since.
     pub started: Vec<u64>,
 }
@@ -35,6 +49,8 @@ pub enum Sort {
     Name,
     Cpu,
     Memory,
+    Gpu,
+    Io,
 }
 
 /// `SYSTEM_PROCESS_INFORMATION` hides these fields behind reserved names. Their places are the same in all 64-bit versions.
@@ -42,6 +58,22 @@ const PRIVATE_SET: usize = 8;
 const CREATED: usize = 32;
 const USER_TIME: usize = 40;
 const KERNEL_TIME: usize = 48;
+const PRIORITY: usize = 72;
+const PARENT: usize = 88;
+const HANDLES: usize = 96;
+const WORKING_SET: usize = 144;
+const COMMITTED: usize = 200;
+const READ_BYTES: usize = 232;
+const WRITTEN_BYTES: usize = 240;
+const THREADS: usize = 256;
+const THREAD_SIZE: usize = 80;
+const THREAD_STATE: usize = 68;
+
+/// Windows pauses apps from its Store by suspending all their threads: state 5 is waiting, reason 5 is suspended.
+unsafe fn is_paused(process: *const u8, threads: usize) -> bool {
+    let state = |i| unsafe { *(process.add(THREADS + i * THREAD_SIZE + THREAD_STATE) as *const [u32; 2]) };
+    threads > 0 && (0..threads).all(|i| state(i) == [5, 5])
+}
 
 pub fn read(buffer: &mut Vec<u64>) -> Vec<Raw> {
     let mut needed = 0;
@@ -62,6 +94,7 @@ pub fn read(buffer: &mut Vec<u64>) -> Vec<Raw> {
         unsafe {
             let info = &*(at as *const SYSTEM_PROCESS_INFORMATION);
             let number = |place: usize| *(at.add(place) as *const u64);
+            let small = |place: usize| *(at.add(place) as *const u32);
             let pid = info.UniqueProcessId as usize as u32;
             if pid != 0 {
                 let name = &info.ImageName;
@@ -76,6 +109,16 @@ pub fn read(buffer: &mut Vec<u64>) -> Vec<Raw> {
                     cpu: number(USER_TIME) + number(KERNEL_TIME),
                     started: number(CREATED),
                     memory: number(PRIVATE_SET),
+                    parent: number(PARENT) as u32,
+                    threads: info.NumberOfThreads,
+                    handles: small(HANDLES),
+                    priority: small(PRIORITY) as i32,
+                    paused: is_paused(at, info.NumberOfThreads as usize),
+                    working_set: number(WORKING_SET),
+                    committed: number(COMMITTED),
+                    read: number(READ_BYTES),
+                    written: number(WRITTEN_BYTES),
+                    ..Raw::default()
                 });
             }
             if info.NextEntryOffset == 0 {
@@ -89,7 +132,7 @@ pub fn read(buffer: &mut Vec<u64>) -> Vec<Raw> {
 #[derive(Default)]
 pub struct Sampler {
     buffer: Vec<u64>,
-    before: HashMap<(u32, u64), u64>,
+    before: HashMap<(u32, u64), (u64, u64)>,
     taken: Option<Instant>,
     cores: u64,
 }
@@ -100,17 +143,25 @@ impl Sampler {
             self.cores = unsafe { GetActiveProcessorCount(ALL_PROCESSOR_GROUPS) }.max(1) as u64;
         }
         let raw = read(&mut self.buffer);
-        let room = self.taken.replace(Instant::now()).map_or(0, |t| t.elapsed().as_nanos() as u64 / 100) * self.cores;
+        let passed = self.taken.replace(Instant::now()).map_or(0, |t| t.elapsed().as_nanos() as u64 / 100);
+        let room = passed * self.cores;
         let before = std::mem::take(&mut self.before);
-        self.before = raw.iter().map(|r| ((r.pid, r.started), r.cpu)).collect();
+        self.before = raw.iter().map(|r| ((r.pid, r.started), (r.cpu, r.read + r.written))).collect();
         raw.into_iter()
-            .map(|r| {
-                let used = before.get(&(r.pid, r.started)).map_or(0, |b| r.cpu.saturating_sub(*b));
+            .map(|mut r| {
+                let (used, moved) = before
+                    .get(&(r.pid, r.started))
+                    .map_or((0, 0), |b| (r.cpu.saturating_sub(b.0), (r.read + r.written).saturating_sub(b.1)));
+                r.io = (moved as f64 * 1e7 / passed.max(1) as f64) as u64;
                 let cpu = if room == 0 { 0.0 } else { (used as f64 * 100.0 / room as f64).min(100.0) as f32 };
                 (r, cpu)
             })
             .collect()
     }
+}
+
+pub fn short(name: &str) -> &str {
+    name.strip_suffix(".exe").or_else(|| name.strip_suffix(".EXE")).unwrap_or(name)
 }
 
 /// Programs with the same name in one row, like a browser with its many helpers.
@@ -124,7 +175,7 @@ pub fn group(all: &[(Raw, f32)], find: &str) -> Vec<Row> {
             continue;
         }
         let i = *places.entry(key).or_insert_with(|| {
-            let name = raw.name.strip_suffix(".exe").unwrap_or(&raw.name).to_owned();
+            let name = short(&raw.name).to_owned();
             rows.push(Row { name, ..Row::default() });
             rows.len() - 1
         });
@@ -132,6 +183,8 @@ pub fn group(all: &[(Raw, f32)], find: &str) -> Vec<Row> {
         rows[i].started.push(raw.started);
         rows[i].cpu += cpu;
         rows[i].memory += raw.memory;
+        rows[i].gpu += raw.gpu;
+        rows[i].io += raw.io;
     }
     rows
 }
@@ -143,6 +196,8 @@ pub fn sort(rows: &mut [Row], by: Sort, backwards: bool) {
             Sort::Name => names(),
             Sort::Cpu => b.cpu.total_cmp(&a.cpu).then_with(|| b.memory.cmp(&a.memory)),
             Sort::Memory => b.memory.cmp(&a.memory),
+            Sort::Gpu => b.gpu.total_cmp(&a.gpu),
+            Sort::Io => b.io.cmp(&a.io),
         };
         if backwards { order.reverse() } else { order }.then_with(names)
     });
@@ -224,4 +279,13 @@ pub fn memory() -> (u64, u64) {
 pub fn size(bytes: u64) -> String {
     let mb = bytes as f64 / 1048576.0;
     if mb >= 1024.0 { format!("{:.1} GB", mb / 1024.0) } else if mb >= 100.0 { format!("{mb:.0} MB") } else { format!("{mb:.1} MB") }
+}
+
+pub fn rate(bytes: u64) -> String {
+    match bytes {
+        0 => "0".into(),
+        ..1024 => format!("{bytes} B/s"),
+        ..1_048_576 => format!("{} KB/s", bytes / 1024),
+        _ => size(bytes) + "/s",
+    }
 }

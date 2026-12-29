@@ -1,9 +1,11 @@
+use crate::computer::*;
 use crate::list::*;
+use crate::program::*;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 fn raw(pid: u32, name: &str, memory: u64) -> Raw {
-    Raw { pid, name: name.into(), memory, started: pid as u64, cpu: 0 }
+    Raw { pid, name: name.into(), memory, started: pid as u64, ..Raw::default() }
 }
 
 #[test]
@@ -57,4 +59,58 @@ fn ends_the_right_program_only() {
 fn never_ends_a_part_of_windows() {
     let row = Row { name: "csrss".into(), pids: vec![std::process::id()], started: vec![0], ..Row::default() };
     assert_eq!(end(&row), Ended::NotAllowed);
+}
+
+fn value<'a>(lines: &'a [Line], label: &str) -> &'a str {
+    lines.iter().find(|l| l.0 == label && !l.1.is_empty()).map_or("", |l| &l.1)
+}
+
+#[test]
+fn tells_about_a_program() {
+    let mut child = Command::new("ping").args(["-n", "60", "127.0.0.1"]).stdout(Stdio::null()).spawn().unwrap();
+    std::thread::sleep(Duration::from_millis(300));
+    let mut sampler = Sampler::default();
+    let all = sampler.sample();
+    let rows = group(&all, &child.id().to_string());
+    let main = main_process(&rows[0], &all).unwrap().clone();
+    let lines = About::read(&rows[0], &main, &all).lines(&rows[0], &main, &all, &Default::default());
+    child.kill().unwrap();
+    child.wait().unwrap();
+    assert!(value(&lines, "File").to_lowercase().ends_with("\\ping.exe"), "{lines:?}");
+    assert_eq!(value(&lines, "Made by"), "Microsoft Corporation");
+    assert!(value(&lines, "Command").ends_with("-n 60 127.0.0.1"));
+    assert!(value(&lines, "Started by").starts_with("searchmate_tasks"));
+    assert_eq!((value(&lines, "State"), value(&lines, "Kind"), value(&lines, "Processes")), ("Running", "64-bit", "1"));
+    assert!(value(&lines, "Threads").parse::<u32>().unwrap() >= 1 && value(&lines, "Handles").parse::<u32>().unwrap() > 10);
+}
+
+#[test]
+fn tells_about_the_computer() {
+    let lines = Computer::default().lines(12.0, &Live::default());
+    for label in ["Windows", "Name", "Cores", "On for", "Free", "C:"] {
+        assert!(!value(&lines, label).is_empty(), "{label}: {lines:?}");
+    }
+    assert!(value(&lines, "Cores").parse::<usize>().unwrap() > 0);
+}
+
+#[test]
+fn reads_memory_sticks() {
+    let mut table = vec![0; 8];
+    let mut stick = vec![0u8; 0x22];
+    (stick[0], stick[1], stick[0x10], stick[0x12], stick[0x17]) = (17, 0x22, 1, 34, 2);
+    stick[0x0C..0x0E].copy_from_slice(&16384u16.to_le_bytes());
+    stick[0x20..0x22].copy_from_slice(&5600u16.to_le_bytes());
+    table.extend([1, 4, 0, 0, 0, 0]);
+    table.extend(&stick);
+    table.extend(b"DIMM 1\0Maker\0\0");
+    table.extend([17, 200, 0]);
+    assert_eq!(memory_sticks(&table), [line("DIMM 1", "16.0 GB DDR5 5600 MT/s Maker")]);
+    assert!(memory_sticks(&[]).is_empty());
+}
+
+#[test]
+fn takes_the_busiest_graphics_engine() {
+    let engine = |pid, engine, value| (format!("pid_{pid}_luid_0x0_0x1_phys_0_eng_{engine}_engtype_3D"), value);
+    let (total, programs) = busiest_engines(&[engine(10, 0, 30.0), engine(11, 0, 25.0), engine(10, 1, 40.0), ("odd".into(), 99.0)]);
+    assert_eq!((total, programs[&10], programs[&11]), (55.0, 40.0, 25.0));
 }
