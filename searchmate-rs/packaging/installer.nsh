@@ -35,6 +35,8 @@
 !macro customInstall
   !insertmacro explorerShortcut "$SMPROGRAMS\SearchMate Explorer.lnk"
   CreateShortCut "$SMPROGRAMS\SearchMate Screenshot.lnk" "$INSTDIR\SearchMateSnap.exe" "" "$INSTDIR\${APP_EXECUTABLE_FILENAME}" 0
+  ; Windows remembers the name that older versions had, which was the name of the file.
+  DeleteRegValue HKCU "Software\Classes\Local Settings\Software\Microsoft\Windows\Shell\MuiCache" "$INSTDIR\${APP_EXECUTABLE_FILENAME}.FriendlyAppName"
   CreateShortCut "$SMPROGRAMS\SearchMate Tasks.lnk" "$INSTDIR\SearchMateTasks.exe"
   StrCpy $0 "$APPDATA\Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar\SearchMate Explorer.lnk"
   ${If} ${FileExists} "$0"

@@ -6,7 +6,7 @@ use windows_registry::{CURRENT_USER, Key};
 use windows_sys::Win32::UI::Shell::{SHCNE_ASSOCCHANGED, SHCNF_IDLIST, SHChangeNotify, SetCurrentProcessExplicitAppUserModelID};
 use windows_sys::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow;
 
-const MISSING: &str = "SearchMate.exe is missing";
+const MISSING: &str = "A part of SearchMate is missing. Install it again.";
 /// Starts the file explorer instead of the search bar.
 pub const EXPLORER_ARG: &str = "--explorer";
 pub const SETTINGS_ARG: &str = "--settings";
