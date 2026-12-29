@@ -1,0 +1,179 @@
+import { Palette } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { PreviewBody, Span, TipLayer, ToolButton } from "parts.slint";
+
+export component ViewerWindow inherits Window {
+    in property <string> name;
+    in property <string> info;
+    in property <string> place;
+    in property <string> text;
+    in property <[[Span]]> code;
+    in property <int> widest;
+    in property <image> picture;
+    in property <int> pages;
+    in property <int> page;
+    in property <bool> media;
+    in property <bool> playing;
+    in property <string> time;
+    in property <float> progress;
+    /// The size of the photo in the file. Zero when this is not a photo.
+    in property <int> photo-w;
+    in property <int> photo-h;
+    in property <string> problem;
+    /// 1 shows the whole photo.
+    in-out property <float> zoom: 1;
+    in-out property <length> off-x;
+    in-out property <length> off-y;
+
+    out property <float> fit: root.photo-w <= 0 ? 1 : min(1, min(area.width / (root.photo-w * 1phx), area.height / (root.photo-h * 1phx)));
+    /// How many pixels of the screen the photo is wide.
+    out property <int> wanted: round(root.photo-w * root.fit * root.zoom);
+    out property <length> area-x: 14px;
+    out property <length> area-y: 52px;
+    out property <length> area-w: root.width - 28px;
+    out property <length> area-h: root.height - 52px - 14px - 42px;
+
+    callback command(string);
+    callback seek(float);
+    callback size-changed();
+
+    title: root.name == "" ? "SearchMate" : root.name;
+    icon: @image-url("../../assets/explorer.png");
+    background: transparent;
+    preferred-width: 1000px;
+    preferred-height: 720px;
+    min-width: 420px;
+    min-height: 300px;
+    default-font-size: 13 * Theme.px;
+    forward-focus: keys;
+    init => { Palette.color-scheme = Theme.dark ? ColorScheme.dark : ColorScheme.light; }
+    changed wanted => { root.size-changed(); }
+
+    public function zoom-to(new: float, x: length, y: length) {
+        let next = clamp(new, 1, max(1, 8 / root.fit));
+        let part = next / root.zoom;
+        root.off-x = (root.off-x - x) * part + x;
+        root.off-y = (root.off-y - y) * part + y;
+        root.zoom = next;
+        root.keep-inside();
+    }
+
+    function keep-inside() {
+        let spare-x = max(0px, (photo.width - area.width) / 2);
+        let spare-y = max(0px, (photo.height - area.height) / 2);
+        root.off-x = clamp(root.off-x, -spare-x, spare-x);
+        root.off-y = clamp(root.off-y, -spare-y, spare-y);
+    }
+
+    Rectangle { background: Theme.back; }
+
+    keys := FocusScope {
+        key-pressed(e) => {
+            if (e.text == Key.Escape || e.text == " ") { root.command("close"); return accept; }
+            if (e.text == Key.LeftArrow) { root.command("previous"); return accept; }
+            if (e.text == Key.RightArrow) { root.command("next"); return accept; }
+            if (e.text == "+" || e.text == "=") { root.zoom-to(root.zoom * 1.25, 0px, 0px); return accept; }
+            if (e.text == "-") { root.zoom-to(root.zoom / 1.25, 0px, 0px); return accept; }
+            if (e.text == "0") { root.zoom-to(1, 0px, 0px); return accept; }
+            if (e.text == "1") { root.zoom-to(1 / root.fit, 0px, 0px); return accept; }
+            if (e.text == "r") { root.command("turn"); return accept; }
+            if (e.text == Key.F11) { root.command("full-screen"); return accept; }
+            if (e.text == Key.Return) { root.command("open"); return accept; }
+            reject
+        }
+    }
+
+    HorizontalLayout {
+        x: 14px;
+        y: 8px;
+        width: parent.width - 28px;
+        height: 36px;
+        spacing: 6px;
+        Text { horizontal-stretch: 1; text: root.name; color: Theme.ink(0.92); font-size: 14 * Theme.px; overflow: elide; vertical-alignment: center; }
+        Text { text: root.info; color: Theme.ink(0.56); font-size: 12 * Theme.px; vertical-alignment: center; }
+        if root.photo-w <= 0: ToolButton { label: "Open"; glyph: "\u{e8a7}"; clicked => { root.command("open"); } }
+        ToolButton { label: "Show in folder"; glyph: "\u{e838}"; clicked => { root.command("folder"); } }
+    }
+
+    area := Rectangle {
+        x: root.area-x;
+        y: root.area-y;
+        width: root.area-w;
+        height: root.area-h;
+        clip: true;
+        visible: root.photo-w > 0;
+        photo := Image {
+            width: root.photo-w * root.fit * root.zoom * 1phx;
+            height: root.photo-h * root.fit * root.zoom * 1phx;
+            x: (parent.width - self.width) / 2 + root.off-x;
+            y: (parent.height - self.height) / 2 + root.off-y;
+            source: root.picture;
+            image-fit: fill;
+            accessible-role: image;
+            accessible-label: root.name;
+        }
+        TouchArea {
+            property <length> from-x;
+            property <length> from-y;
+            mouse-cursor: root.zoom > 1 ? (self.pressed ? grabbing : grab) : default;
+            pointer-event(e) => {
+                if (e.kind == PointerEventKind.down) {
+                    self.from-x = root.off-x;
+                    self.from-y = root.off-y;
+                }
+            }
+            moved => {
+                root.off-x = self.from-x + self.mouse-x - self.pressed-x;
+                root.off-y = self.from-y + self.mouse-y - self.pressed-y;
+                root.keep-inside();
+            }
+            double-clicked => {
+                root.zoom-to(root.zoom > 1 ? 1 : max(2, 1 / root.fit), self.mouse-x - self.width / 2, self.mouse-y - self.height / 2);
+            }
+            scroll-event(e) => {
+                root.zoom-to(root.zoom * pow(1.0025, e.delta-y / 1px), self.mouse-x - self.width / 2, self.mouse-y - self.height / 2);
+                accept
+            }
+        }
+    }
+
+    if root.photo-w <= 0: PreviewBody {
+        x: root.area-x;
+        y: root.area-y;
+        width: root.area-w;
+        height: root.height - root.area-y - 14px;
+        text: root.text;
+        code: root.code;
+        widest: root.widest;
+        picture: root.picture;
+        pages: root.pages;
+        page: root.page;
+        media: root.media;
+        playing: root.playing;
+        time: root.time;
+        progress: root.progress;
+        command(name) => { root.command(name); }
+        seek(part) => { root.seek(part); }
+    }
+
+    if root.problem != "": Text { accessible-live-region: polite; text: root.problem; color: Theme.ink(0.69); }
+
+    if root.photo-w > 0: HorizontalLayout {
+        y: root.height - 46px;
+        height: 36px;
+        alignment: center;
+        spacing: 6px;
+        ToolButton { label: "Previous (Left)"; glyph: "\u{e76b}"; clicked => { root.command("previous"); } }
+        Text { text: root.place; color: Theme.ink(0.69); font-size: 12 * Theme.px; vertical-alignment: center; }
+        ToolButton { label: "Next (Right)"; glyph: "\u{e76c}"; clicked => { root.command("next"); } }
+        Rectangle { width: 14px; }
+        ToolButton { label: "Smaller (-)"; glyph: "\u{e71f}"; enabled: root.zoom > 1; clicked => { root.zoom-to(root.zoom / 1.25, 0px, 0px); } }
+        Text { width: 44 * Theme.px; text: round(root.fit * root.zoom * 100) + "%"; color: Theme.ink(0.69); font-size: 12 * Theme.px; horizontal-alignment: center; vertical-alignment: center; }
+        ToolButton { label: "Larger (+)"; glyph: "\u{e8a3}"; clicked => { root.zoom-to(root.zoom * 1.25, 0px, 0px); } }
+        Rectangle { width: 14px; }
+        ToolButton { label: "Turn (R)"; glyph: "\u{e7ad}"; clicked => { root.command("turn"); } }
+        ToolButton { label: "Full screen (F11)"; glyph: "\u{e740}"; clicked => { root.command("full-screen"); } }
+    }
+
+    TipLayer { }
+}

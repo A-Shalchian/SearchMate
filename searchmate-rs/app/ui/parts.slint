@@ -225,3 +225,59 @@ export component LongText inherits Flickable {
         wrap: word-wrap;
     }
 }
+
+/// What is inside a file, with the buttons to turn pages or to play it.
+export component PreviewBody inherits VerticalLayout {
+    in property <string> text;
+    in property <[[Span]]> code;
+    in property <int> widest;
+    in property <image> picture;
+    in property <int> pages;
+    in property <int> page;
+    in property <bool> media;
+    in property <bool> playing;
+    in property <string> time;
+    in property <float> progress;
+    callback command(string);
+    callback seek(float);
+    spacing: 10px;
+    Rectangle {
+        vertical-stretch: 1;
+        clip: true;
+        if root.text != "": LongText { text: root.text; }
+        if root.code.length > 0: CodeView { lines: root.code; widest: root.widest; }
+        if root.text == "" && root.code.length == 0: Image {
+            source: root.picture;
+            width: min(parent.width, root.picture.width * 1phx);
+            height: min(parent.height, root.picture.height * 1phx);
+            image-fit: contain;
+        }
+        TouchArea {
+            enabled: root.pages > 1 || root.media;
+            visible: self.enabled;
+            clicked => { if (root.media) { root.command("play"); } }
+            scroll-event(e) => {
+                if (root.pages > 1 && e.delta-y != 0px) { root.command(e.delta-y < 0px ? "next-page" : "previous-page"); }
+                accept
+            }
+        }
+    }
+    if root.pages > 1: HorizontalLayout {
+        alignment: center;
+        spacing: 8px;
+        ToolButton { label: "Previous page"; glyph: "\u{e76b}"; enabled: root.page > 0; clicked => { root.command("previous-page"); } }
+        Text { text: "Page " + (root.page + 1) + " of " + root.pages; color: Theme.ink(0.69); font-size: 12 * Theme.px; vertical-alignment: center; }
+        ToolButton { label: "Next page"; glyph: "\u{e76c}"; enabled: root.page < root.pages - 1; clicked => { root.command("next-page"); } }
+    }
+    if root.media: HorizontalLayout {
+        height: 32px;
+        spacing: 10px;
+        ToolButton { label: root.playing ? "Pause" : "Play"; glyph: root.playing ? "\u{e769}" : "\u{e768}"; clicked => { root.command("play"); } }
+        Rectangle {
+            horizontal-stretch: 1;
+            Rectangle { height: 4px; border-radius: 2px; background: Theme.ink(0.14); Rectangle { x: 0; width: parent.width * root.progress; border-radius: 2px; background: Theme.accent; } }
+            seek-touch := TouchArea { clicked => { root.seek(self.mouse-x / self.width); } }
+        }
+        Text { text: root.time; color: Theme.ink(0.69); font-size: 12 * Theme.px; vertical-alignment: center; }
+    }
+}

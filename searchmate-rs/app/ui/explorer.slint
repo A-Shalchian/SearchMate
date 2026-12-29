@@ -1,6 +1,6 @@
 import { ListView, Palette } from "std-widgets.slint";
 import { Theme } from "theme.slint";
-import { Glyph, ToolButton, Field, Overlay, TextButton, Span, CodeView, LongText, Spoken, Tip, TipLayer } from "parts.slint";
+import { Glyph, ToolButton, Field, Overlay, TextButton, Span, CodeView, LongText, Spoken, Tip, TipLayer, PreviewBody } from "parts.slint";
 
 export struct Row { name: string, icon: image, modified: string, size: string, place: string, selected: bool, cut: bool, mark: int, tag: int }
 export struct TabItem { title: string }
@@ -938,44 +938,20 @@ export component Explorer inherits Window {
                         Text { horizontal-stretch: 1; text: root.preview-title; color: Theme.ink(0.92); font-size: 14 * Theme.px; overflow: elide; }
                         Text { text: root.preview-info; color: Theme.ink(0.56); font-size: 12 * Theme.px; }
                     }
-                    Rectangle {
+                    PreviewBody {
                         vertical-stretch: 1;
-                        clip: true;
-                        if root.preview-text != "": LongText { text: root.preview-text; }
-                        if root.preview-code.length > 0: CodeView { lines: root.preview-code; widest: root.preview-widest; }
-                        if root.preview-text == "" && root.preview-code.length == 0: Image {
-                            source: root.preview-image;
-                            width: min(parent.width, root.preview-image.width * 1phx);
-                            height: min(parent.height, root.preview-image.height * 1phx);
-                            image-fit: contain;
-                        }
-                        TouchArea {
-                            enabled: root.preview-pages > 1 || root.preview-media;
-                            visible: self.enabled;
-                            clicked => { if (root.preview-media) { root.command("play"); } }
-                            scroll-event(e) => {
-                                if (root.preview-pages > 1 && e.delta-y != 0px) { root.command(e.delta-y < 0px ? "next-page" : "previous-page"); }
-                                accept
-                            }
-                        }
-                    }
-                    if root.preview-pages > 1: HorizontalLayout {
-                        alignment: center;
-                        spacing: 8px;
-                        ToolButton { label: "Previous page"; glyph: "\u{e76b}"; enabled: root.preview-page > 0; clicked => { root.command("previous-page"); } }
-                        Text { text: "Page " + (root.preview-page + 1) + " of " + root.preview-pages; color: Theme.ink(0.69); font-size: 12 * Theme.px; vertical-alignment: center; }
-                        ToolButton { label: "Next page"; glyph: "\u{e76c}"; enabled: root.preview-page < root.preview-pages - 1; clicked => { root.command("next-page"); } }
-                    }
-                    if root.preview-media: HorizontalLayout {
-                        height: 32px;
-                        spacing: 10px;
-                        ToolButton { label: root.preview-playing ? "Pause" : "Play"; glyph: root.preview-playing ? "\u{e769}" : "\u{e768}"; clicked => { root.command("play"); } }
-                        Rectangle {
-                            horizontal-stretch: 1;
-                            Rectangle { height: 4px; border-radius: 2px; background: Theme.ink(0.14); Rectangle { x: 0; width: parent.width * root.preview-progress; border-radius: 2px; background: Theme.accent; } }
-                            seek-touch := TouchArea { clicked => { root.seek(self.mouse-x / self.width); } }
-                        }
-                        Text { text: root.preview-time; color: Theme.ink(0.69); font-size: 12 * Theme.px; vertical-alignment: center; }
+                        text: root.preview-text;
+                        code: root.preview-code;
+                        widest: root.preview-widest;
+                        picture: root.preview-image;
+                        pages: root.preview-pages;
+                        page: root.preview-page;
+                        media: root.preview-media;
+                        playing: root.preview-playing;
+                        time: root.preview-time;
+                        progress: root.preview-progress;
+                        command(name) => { root.command(name); }
+                        seek(part) => { root.seek(part); }
                     }
                 }
             }

@@ -111,6 +111,7 @@ export component SettingsWindow inherits Window {
     in property <bool> startup;
     in property <bool> main-explorer;
     in property <bool> snap;
+    in property <bool> photos;
     in property <string> version;
     in property <string> update-text;
     in property <string> update-button: "Check for updates";
@@ -296,6 +297,11 @@ export component SettingsWindow inherits Window {
                         label: "Screenshots with Alt+Shift+S";
                         note: "Drag over a part of the screen, or click a window. It is copied at once";
                         Switch { label: "Screenshots with Alt+Shift+S"; on: root.snap; toggled(on) => { root.set-switch("snap", on); } }
+                    }
+                    Line {
+                        label: "Open photos";
+                        note: "Windows then asks you to choose SearchMate for each kind of photo";
+                        Switch { label: "Open photos"; on: root.photos; toggled(on) => { root.set-switch("photos", on); } }
                     }
                     Line {
                         label: "Version " + root.version;

@@ -103,6 +103,58 @@ fn names(app: &App) -> Vec<String> {
     app.pane().rows.items().iter().map(|i| i.name.clone()).collect()
 }
 
+fn bitmap(path: &std::path::Path, w: u32, h: u32) {
+    let line = (w * 3).div_ceil(4) * 4;
+    let mut file = b"BM".to_vec();
+    for n in [54 + line * h, 0, 54, 40, w, h, 1 | 24 << 16, 0, line * h, 0, 0, 0, 0] {
+        file.extend(n.to_le_bytes());
+    }
+    file.resize((54 + line * h) as usize, 90);
+    std::fs::write(path, file).unwrap();
+}
+
+async fn the_viewer(folder: std::path::PathBuf) {
+    std::fs::create_dir_all(&folder).unwrap();
+    bitmap(&folder.join("photo 2.bmp"), 2400, 1200);
+    bitmap(&folder.join("photo 10.bmp"), 60, 40);
+    std::fs::write(folder.join("words.txt"), "some words").unwrap();
+    std::fs::write(folder.join("photo 20.png"), "not a picture").unwrap();
+
+    let v = viewer::build().unwrap();
+    v.ui.show().unwrap();
+    let key = |key: &str| {
+        v.ui.window().dispatch_event(Input::KeyPressed { text: key.into() });
+        v.ui.window().dispatch_event(Input::KeyReleased { text: key.into() });
+    };
+    let right: SharedString = Key::RightArrow.into();
+    let left: SharedString = Key::LeftArrow.into();
+    let size = || (v.ui.get_photo_w(), v.ui.get_photo_h());
+
+    v.show(folder.join("photo 2.bmp"));
+    until("a photo", || size() == (2400, 1200) && v.ui.get_place() == "1 of 3").await;
+    let wide = v.ui.get_picture().size().width;
+    assert!(wide < 2400 && (wide as f32 - v.ui.get_area_w() * v.ui.window().scale_factor()).abs() < 2.0, "{wide}");
+    key("+");
+    key("+");
+    until("a sharper picture after zooming", || v.ui.get_picture().size().width as i32 == v.ui.get_wanted() && v.ui.get_zoom() > 1.5).await;
+    key("r");
+    until("turned", || size() == (1200, 2400) && v.ui.get_zoom() == 1.0).await;
+
+    key(&left);
+    assert_eq!(v.ui.get_name(), "photo 2.bmp", "nothing comes before the first");
+    key(&right);
+    until("the next one is 10, not 20", || v.ui.get_name() == "photo 10.bmp" && size() == (60, 40)).await;
+    assert_eq!((v.ui.get_fit(), v.ui.get_place().as_str()), (1.0, "2 of 3"), "a small picture is not blown up");
+    key(&right);
+    until("a damaged picture gets a message", || !v.ui.get_problem().is_empty() && size() == (0, 0)).await;
+    key(&left);
+    until("and the next one works again", || v.ui.get_problem().is_empty() && size() == (60, 40)).await;
+    v.show(folder.join("words.txt"));
+    until("other files are shown too", || v.ui.get_text().contains("some words") && size() == (0, 0)).await;
+    v.ui.hide().unwrap();
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
 #[test]
 fn browse_tabs_search_and_sleep() {
     // Each window station has its own clipboard, so copying here leaves the real one alone.
@@ -690,6 +742,7 @@ fn browse_tabs_search_and_sleep() {
 
         press(&a, &[Key::Control], "w");
         assert_eq!(a.pane().tabs.borrow().len(), 1);
+        the_viewer(r.with_extension("photos")).await;
         slint::quit_event_loop().unwrap();
     })
     .unwrap();

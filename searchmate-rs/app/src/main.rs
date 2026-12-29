@@ -24,6 +24,7 @@ mod settings_window;
 mod shots;
 mod space_map;
 mod tab;
+mod viewer;
 
 use pane::{Pane, Reveal, Step};
 use drives::Scope;
@@ -961,11 +962,15 @@ fn main() -> Result<(), slint::PlatformError> {
         }
         [arg, rest @ ..] if arg == system::EXPLORER_ARG => return explorer(rest),
         [arg] if arg == system::SETTINGS_ARG => return settings_window::run(),
+        [arg, path] if arg == system::VIEW_ARG || arg == system::PEEK_ARG => {
+            return viewer::run(system::path_from_arg(path), arg == system::PEEK_ARG);
+        }
         [arg, ..] if arg == NEW_WINDOW => return explorer(&args),
         [arg] if arg == "--undo-windows-settings" => {
             if let Ok(exe) = std::env::current_exe() {
                 let _ = system::start_with_windows(&exe, false);
                 let _ = system::set_main_explorer(&exe, false);
+                let _ = system::offer_for_photos(&exe, false);
             }
             return Ok(());
         }

@@ -22,6 +22,7 @@ pub mod menus;
 pub mod metrics;
 pub mod pages;
 pub mod phone;
+pub mod photo;
 pub mod places;
 pub mod play;
 pub mod query;

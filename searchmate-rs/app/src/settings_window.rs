@@ -4,7 +4,7 @@ use crate::{SettingsWindow, Theme};
 use searchmate_core::config::{self, Config, TEXT_SIZES};
 use searchmate_core::inbox::{self, Ask, Start};
 use searchmate_core::update::{self, Update};
-use searchmate_core::{glass, hotkey, index, shell, system};
+use searchmate_core::{actions, glass, hotkey, index, shell, system};
 use serde_json::{Value, json};
 use slint::platform::Key;
 use slint::winit_030::{EventResult, WinitWindowAccessor};
@@ -60,6 +60,8 @@ pub fn run() -> Result<(), slint::PlatformError> {
         EventResult::Propagate
     });
     look::place_for_testing(ui.window());
+    #[cfg(feature = "shots")]
+    crate::shots::follow(&ui, |_, _| {});
     let done = ui.run();
     drop(start);
     done
@@ -83,6 +85,13 @@ fn connect(ui: &SettingsWindow) {
                 return say(Err(std::io::Error::other("Another app already uses Alt+Shift+S. Close that app and try again.")));
             }
             save(config::SNAP, json!(on));
+        }
+        "photos" => {
+            let done = system::program().map(|exe| system::offer_for_photos(&exe, on));
+            say(done.unwrap_or_else(|| Err(std::io::Error::other("SearchMate.exe is missing"))));
+            if on {
+                actions::open("ms-settings:defaultapps?registeredAppUser=SearchMate");
+            }
         }
         key => save(key, json!(on)),
     });
@@ -179,6 +188,7 @@ fn refresh(ui: &SettingsWindow) {
     ui.set_remember(config.remember);
     ui.set_preview(config.preview);
     ui.set_snap(config.snap);
+    ui.set_photos(system::is_offered_for_photos());
     ui.set_recent_count(config.recent.len() as i32);
     ui.set_theme(config.theme as i32);
     ui.set_text_size(TEXT_SIZES.iter().position(|&s| s == config.text).unwrap_or(1) as i32);

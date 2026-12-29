@@ -10,7 +10,7 @@ use std::time::Duration;
 
 const TEXT_BYTES: u64 = 256 << 10;
 const MAX_PX: u32 = 1024;
-const PAGE_PX: u32 = 1100;
+pub const PAGE_PX: u32 = 1100;
 const TICK: Duration = Duration::from_millis(250);
 /// Offline, or stored online only: reading the file would start a download.
 const NOT_ON_DISK: u32 = 0x1000 | 0x40_0000;
@@ -28,6 +28,23 @@ fn extension(path: &Path) -> String {
 
 fn is_media(path: &Path) -> bool {
     matches!(extension(path).as_str(), "mp4" | "mov" | "mkv" | "avi" | "webm" | "wmv" | "m4v" | "mp3" | "wav" | "flac" | "m4a" | "aac" | "wma" | "ogg")
+}
+
+pub fn plays(path: &Path) -> bool {
+    is_media(path) && on_disk(path)
+}
+
+pub fn clock(at: f64, total: f64) -> String {
+    let clock = |s: f64| format!("{}:{:02}", s as u64 / 60, s as u64 % 60);
+    format!("{} / {}", clock(at), clock(total))
+}
+
+/// Puts the picture in the middle of `area`, as large as fits. `area` is in real pixels.
+pub fn place(player: &Player, area: [f32; 4]) {
+    let Some((w, h)) = player.picture() else { return };
+    let fit = (area[2] / w as f32).min(area[3] / h as f32);
+    let (w, h) = (w as f32 * fit, h as f32 * fit);
+    player.place([area[0] + (area[2] - w) / 2.0, area[1] + (area[3] - h) / 2.0, w, h].map(|v| v.round() as i32));
 }
 
 fn on_disk(path: &Path) -> bool {
@@ -70,7 +87,7 @@ impl App {
         std::thread::spawn(move || {
             shell::init_thread();
             let info = describe(&path);
-            let media = is_media(&path) && on_disk(&path);
+            let media = plays(&path);
             let content = read(&path);
             on_ui_thread(move |app| {
                 if app.preview_id.get() != id {
@@ -145,8 +162,7 @@ impl App {
         let player = self.player.borrow();
         let Some(player) = player.as_ref().filter(|_| self.preview_id.get() == id) else { return };
         let (at, total) = player.times();
-        let clock = |s: f64| format!("{}:{:02}", s as u64 / 60, s as u64 % 60);
-        self.ui.set_preview_time(format!("{} / {}", clock(at), clock(total)).into());
+        self.ui.set_preview_time(clock(at, total).into());
         self.ui.set_preview_progress(if total > 0.0 { (at / total) as f32 } else { 0.0 });
         self.ui.set_preview_playing(player.playing());
         self.place_player();
@@ -154,13 +170,10 @@ impl App {
     }
 
     fn place_player(&self) {
-        let player = self.player.borrow();
-        let Some((player, (w, h))) = player.as_ref().and_then(|p| Some((p, p.picture()?))) else { return };
-        let scale = self.ui.window().scale_factor();
-        let area = [self.ui.get_preview_x(), self.ui.get_preview_y(), self.ui.get_preview_w(), self.ui.get_preview_h()].map(|v| v * scale);
-        let fit = (area[2] / w as f32).min(area[3] / h as f32);
-        let (w, h) = (w as f32 * fit, h as f32 * fit);
-        player.place([area[0] + (area[2] - w) / 2.0, area[1] + (area[3] - h) / 2.0, w, h].map(|v| v.round() as i32));
+        let area = [self.ui.get_preview_x(), self.ui.get_preview_y(), self.ui.get_preview_w(), self.ui.get_preview_h()];
+        if let Some(player) = &*self.player.borrow() {
+            place(player, area.map(|v| v * self.ui.window().scale_factor()));
+        }
     }
 
     pub fn play_or_pause(&self) {

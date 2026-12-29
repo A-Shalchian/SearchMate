@@ -10,6 +10,13 @@ const MISSING: &str = "SearchMate.exe is missing";
 /// Starts the file explorer instead of the search bar.
 pub const EXPLORER_ARG: &str = "--explorer";
 pub const SETTINGS_ARG: &str = "--settings";
+/// Shows one file in a window of its own.
+pub const VIEW_ARG: &str = "--view";
+/// The same, but a window that is already open for this shows the new file.
+pub const PEEK_ARG: &str = "--peek";
+const PHOTO_CLASS: &str = "SearchMate.Photo";
+const REGISTERED: &str = "Software\\RegisteredApplications";
+const ABILITIES: &str = "Software\\SearchMate\\Capabilities";
 const RUN: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 const NAME: &str = "SearchMate";
 const CLASSES: &str = "Software\\Classes";
@@ -159,6 +166,51 @@ pub const TASKS: &str = "SearchMateTasks.exe";
 pub fn open_tool(name: &str) -> io::Result<()> {
     let process = std::process::Command::new(std::env::current_exe()?.with_file_name(name)).spawn()?.id();
     unsafe { AllowSetForegroundWindow(process) };
+    Ok(())
+}
+
+pub fn peek(path: &Path) -> io::Result<()> {
+    if inbox::send(inbox::VIEWER, &Ask::from_path(Some(path))).is_some() {
+        return Ok(());
+    }
+    let process = std::process::Command::new(std::env::current_exe()?).arg(PEEK_ARG).arg(path).spawn()?.id();
+    unsafe { AllowSetForegroundWindow(process) };
+    Ok(())
+}
+
+pub fn is_offered_for_photos() -> bool {
+    CURRENT_USER.open(REGISTERED).and_then(|k| k.get_string(NAME)).is_ok()
+}
+
+/// Puts SearchMate in the list where Windows lets the user choose what opens photos. Only the user can make that choice.
+pub fn offer_for_photos(exe: &Path, on: bool) -> io::Result<()> {
+    text((|| {
+        let classes = CURRENT_USER.create(CLASSES)?;
+        if on {
+            let class = classes.create(PHOTO_CLASS)?;
+            class.set_string("", "Photo")?;
+            class.create("shell\\open\\command")?.set_string("", format!("\"{}\" {VIEW_ARG} \"%1\"", exe.display()))?;
+            let abilities = CURRENT_USER.create(ABILITIES)?;
+            abilities.set_string("ApplicationName", NAME)?;
+            abilities.set_string("ApplicationDescription", "Fast file search, file explorer and photo viewer")?;
+            let kinds = abilities.create("FileAssociations")?;
+            for kind in crate::photo::KINDS {
+                kinds.set_string(format!(".{kind}"), PHOTO_CLASS)?;
+            }
+            return CURRENT_USER.create(REGISTERED)?.set_string(NAME, ABILITIES);
+        }
+        if is_offered_for_photos() {
+            CURRENT_USER.create(REGISTERED)?.remove_value(NAME)?;
+        }
+        if CURRENT_USER.open(ABILITIES).is_ok() {
+            CURRENT_USER.remove_tree(ABILITIES)?;
+        }
+        if classes.open(PHOTO_CLASS).is_ok() {
+            classes.remove_tree(PHOTO_CLASS)?;
+        }
+        Ok(())
+    })())?;
+    unsafe { SHChangeNotify(SHCNE_ASSOCCHANGED as i32, SHCNF_IDLIST, std::ptr::null(), std::ptr::null()) };
     Ok(())
 }
 
