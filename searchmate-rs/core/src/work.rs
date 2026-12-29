@@ -1,7 +1,8 @@
 //! Changing and saving PDFs in a program of its own, so a broken file can only take that one down.
 
+use crate::pages::Pdf;
 use crate::pen::{self, Item, Picture};
-use crate::{letters, shell};
+use crate::{letters, shell, word};
 use pdf_extract::{Document};
 use serde_json::{Value, json};
 use std::io::{self, BufWriter, Read, Write};
@@ -12,6 +13,7 @@ use std::process::{Command, Stdio};
 pub const ARG: &str = "--change-pdf";
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const MAX_FILE: u64 = 1 << 30;
+const PICTURE_DPI: f32 = 200.0;
 const BROKEN: &str = "SearchMate can't change this PDF. It may be damaged.";
 
 pub enum Job {
@@ -19,6 +21,10 @@ pub enum Job {
     Place(Vec<Value>),
     /// Writes other words over the letters of a page.
     Retype { page: u32, from: usize, to: usize, text: String },
+    Word,
+    Text,
+    /// One PNG for each page, in a folder.
+    Pictures,
 }
 
 pub fn text_item(page: u32, x: f32, y: f32, size: f32, color: [f32; 3], text: &str) -> Value {
@@ -34,6 +40,9 @@ pub fn run(from: &Path, password: &str, to: &Path, job: Job) -> Result<(u64, u64
     let job = match job {
         Job::Place(items) => json!({ "do": "place", "items": items }),
         Job::Retype { page, from, to, text } => json!({ "do": "retype", "page": page, "first": from, "last": to, "text": text }),
+        Job::Word => json!({ "do": "word" }),
+        Job::Text => json!({ "do": "text" }),
+        Job::Pictures => json!({ "do": "pictures" }),
     };
     let asked = json!({ "from": from.to_string_lossy(), "password": password, "to": to.to_string_lossy(), "job": job }).to_string();
     let answer = || -> io::Result<Vec<u8>> {
@@ -100,6 +109,10 @@ fn work(asked: &Value) -> Result<(u64, u64), String> {
     let (from, to) = (PathBuf::from(text_of(asked, "from")), PathBuf::from(text_of(asked, "to")));
     let (password, job) = (text_of(asked, "password"), &asked["job"]);
     let words = |e: io::Error| e.to_string();
+    let shown = || Pdf::unlock(&from, password).map_err(|_| BROKEN.to_owned());
+    if job["do"] == "pictures" {
+        return pictures(&shown()?, &to);
+    }
     let before = from.metadata().map_err(words)?.len();
     let mut doc = open(&from, password)?;
     let lock = doc.encryption_state.clone();
@@ -107,6 +120,8 @@ fn work(asked: &Value) -> Result<(u64, u64), String> {
     let mut file = BufWriter::new(std::fs::File::create(&part).map_err(words)?);
     let done = (|| {
         match text_of(job, "do") {
+            "word" => return word::write(&mut doc, &shown()?, &mut file),
+            "text" => return file.write_all(plain(&mut doc).as_bytes()).map_err(words),
             "place" => {
                 for item in job["items"].as_array().into_iter().flatten() {
                     pen::place(&mut doc, &item_from(item)?)?;
@@ -161,7 +176,6 @@ pub fn read_picture(path: &Path) -> Option<Picture> {
     Some(Picture { pixels, width: info.width, height: info.height })
 }
 
-#[cfg(test)]
 fn plain(doc: &mut Document) -> String {
     let pages = doc.get_pages().into_keys().map(|number| {
         let letters = letters::drawn(doc, number).map(|d| d.letters).unwrap_or_default();
@@ -170,10 +184,23 @@ fn plain(doc: &mut Document) -> String {
     pages.collect::<Vec<_>>().join("\r\n\r\n")
 }
 
+fn pictures(shown: &Pdf, to: &Path) -> Result<(u64, u64), String> {
+    std::fs::create_dir_all(to).map_err(|e| e.to_string())?;
+    let digits = shown.pages().to_string().len();
+    let mut after = 0;
+    for page in 0..shown.pages() {
+        let wide = shown.size(page).ok_or(BROKEN)?.0 / 96.0 * PICTURE_DPI;
+        let sheet = shown.sheet(page, wide.clamp(1.0, 8000.0) as u32).ok_or(BROKEN)?;
+        let png = crate::pages::png(&sheet.pixels, sheet.width, sheet.height).ok_or(BROKEN)?;
+        std::fs::write(to.join(format!("Page {:0digits$}.png", page + 1)), &png).map_err(|e| e.to_string())?;
+        after += png.len() as u64;
+    }
+    Ok((0, after))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::pages::Pdf;
     use pdf_extract::{Dictionary, Object, dictionary};
 
     struct Folder(PathBuf);
@@ -299,6 +326,21 @@ mod tests {
             assert!(blue(0.6, 0.6, 0.2, 0.2) > 20, "{turned}");
             assert_eq!(blue(0.0, 0.0, 1.0, 1.0), blue(0.59, 0.59, 0.22, 0.22), "{turned}");
         }
+    }
+
+    #[test]
+    fn saves_as_word_and_text() {
+        let folder = Folder::new("word");
+        let from = folder.file("a.pdf", &crate::pages::sample("Fish & chips"));
+        let file = |job: &str| std::fs::File::open(folder.change(&from, json!({ "do": job })).unwrap()).unwrap();
+        let mut zip = zip::ZipArchive::new(file("word")).unwrap();
+        let mut body = String::new();
+        zip.by_name("word/document.xml").unwrap().read_to_string(&mut body).unwrap();
+        assert!(body.contains("Fish &amp; chips") && body.contains(r#"w:ascii="Arial""#) && body.contains(r#"<w:sz w:val="48"/>"#), "{body}");
+        assert!(["[Content_Types].xml", "_rels/.rels", "word/styles.xml", "word/_rels/document.xml.rels"].iter().all(|n| zip.by_name(n).is_ok()));
+        let mut plain = String::new();
+        file("text").read_to_string(&mut plain).unwrap();
+        assert_eq!(plain, "Fish & chips");
     }
 
     #[test]

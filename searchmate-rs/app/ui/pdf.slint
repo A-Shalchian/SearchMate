@@ -459,6 +459,9 @@ export component PdfWindow inherits Window {
         height: choices.preferred-height;
         choices := VerticalLayout {
             padding: 6px;
+            if root.count > 0: Choice { text: "Save as Word"; clicked => { root.more = false; root.command("as-word"); } }
+            if root.count > 0: Choice { text: "Save as plain text"; clicked => { root.more = false; root.command("as-text"); } }
+            if root.count > 0: Choice { text: "Save pages as pictures"; clicked => { root.more = false; root.command("as-pictures"); } }
             if root.count > 0: Choice { text: "Save a copy as PDF"; clicked => { root.more = false; root.command("as-pdf"); } }
             Choice { text: "Show in folder"; clicked => { root.more = false; root.command("folder"); } }
         }

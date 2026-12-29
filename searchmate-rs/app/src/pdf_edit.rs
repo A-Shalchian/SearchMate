@@ -598,28 +598,46 @@ impl Reader {
         });
     }
 
-    fn export(&self) {
+    fn export(&self, kind: &'static str) {
         self.finish_line();
         if self.edits.busy.get() {
             return;
         }
         let path = self.path.borrow().clone();
         let owner = self.window();
-        let (name, what, ext) = ("PDF", " (copy)", "pdf");
+        if kind == "as-pictures" {
+            return self.export_to(kind, free_name(&path, " pictures", ""));
+        }
+        let (name, what, ext) = match kind {
+            "as-word" => ("Word document", "", "docx"),
+            "as-text" => ("Text", "", "txt"),
+            _ => ("PDF", " (copy)", "pdf"),
+        };
         let offered = free_name(&path, what, ext);
         std::thread::spawn(move || {
             if let Some(to) = shell::pick_file(owner, (name, &format!("*.{ext}")), Some(&offered)) {
-                on_ui_thread(move |r| r.export_to(to));
+                on_ui_thread(move |r| r.export_to(kind, to));
             }
         });
     }
 
-    pub(super) fn export_to(&self, to: PathBuf) {
+    pub(super) fn export_to(&self, kind: &str, to: PathBuf) {
         let same = |a: &Path, b: &Path| a.to_string_lossy().eq_ignore_ascii_case(&b.to_string_lossy());
         if same(&to, &self.path.borrow()) && !self.edits.ours.get() {
             return self.note("Pick another name, so that the original stays as it is");
         }
-        self.save_to(to);
+        let change = match kind {
+            "as-word" => Change::Word,
+            "as-text" => Change::Text,
+            "as-pictures" => Change::Pictures,
+            _ => return self.save_to(to),
+        };
+        let (whole, password) = (self.whole(), self.password.borrow().clone());
+        let name = to.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        self.in_background("Saving", move || work::run(&whole()?, &password, &to, change), move |r, done| match done {
+            Ok(_) => r.note(&format!("Saved as {name}")),
+            Err(wrong) => r.note(&wrong),
+        });
     }
 
     pub(super) fn asks_before_leaving(&self) -> bool {
@@ -647,7 +665,10 @@ impl Reader {
         match name {
             "save" => self.save(),
             "undo" => self.undo(),
-            "as-pdf" => self.export(),
+            "as-word" => self.export("as-word"),
+            "as-text" => self.export("as-text"),
+            "as-pictures" => self.export("as-pictures"),
+            "as-pdf" => self.export("as-pdf"),
             "sign-use" => self.use_signature(),
             "sign-clear" => self.show_signature(None),
             "sign-photo" => self.photo_signature(),
@@ -695,7 +716,7 @@ impl Reader {
             "grow" => self.size_item(0, first.parse().unwrap_or(0.0)),
             "sign" => self.show_signature(ink::typed(rest)),
             "scribble" => (0..60).for_each(|i| self.ink(0.1 + i as f32 * 0.013, 0.5 + (i as f32 * 0.5).sin() * 0.3, i == 0)),
-            "export" => self.export_to(second.into()),
+            "export" => self.export_to(first, second.into()),
             "edits" => println!(
                 "items {} chosen {} changed {} undo {} busy {} note {:?} name {:?} editing {:?}",
                 self.edits.placed.borrow().len(), self.ui.get_chosen(), self.has_changes(), self.edits.before.borrow().len(), self.edits.busy.get(), self.ui.get_note(), self.ui.get_name(), self.ui.get_line_text()
