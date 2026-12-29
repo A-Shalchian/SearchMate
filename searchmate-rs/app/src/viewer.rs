@@ -135,16 +135,22 @@ impl Viewer {
         self.id.get()
     }
 
+    /// Sharpening the old picture would take the number of the new one, which then never comes.
+    fn next_picture(&self) -> u64 {
+        self.sharpen.stop();
+        self.has.set(0);
+        self.next_id()
+    }
+
     pub fn show(&self, path: PathBuf) {
         self.stop();
         self.turns.set(0);
-        self.has.set(0);
         self.ui.set_name(crate::tab::title(&path).into());
         self.ui.set_problem(SharedString::new());
         let known = self.beside.borrow().contains(&path);
         *self.path.borrow_mut() = path.clone();
         self.show_place();
-        let id = self.next_id();
+        let id = self.next_picture();
         if photo::is_photo(&path) {
             if !known {
                 let path = path.clone();
@@ -336,7 +342,7 @@ impl Viewer {
             }
             "turn" if self.ui.get_photo_w() > 0 => {
                 self.turns.set((self.turns.get() + 1) % 4);
-                self.load(self.next_id(), path, true);
+                self.load(self.next_picture(), path, true);
             }
             "full-screen" => {
                 let window = self.ui.window();

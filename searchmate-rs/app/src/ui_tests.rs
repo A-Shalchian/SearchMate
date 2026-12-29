@@ -143,6 +143,10 @@ async fn the_viewer(folder: std::path::PathBuf) {
     key(&left);
     assert_eq!(v.ui.get_name(), "photo 2.bmp", "nothing comes before the first");
     key(&right);
+    key(&left);
+    until("back", || size() == (2400, 1200)).await;
+    key("+");
+    key(&right);
     until("the next one is 10, not 20", || v.ui.get_name() == "photo 10.bmp" && size() == (60, 40)).await;
     assert_eq!((v.ui.get_fit(), v.ui.get_place().as_str()), (1.0, "2 of 3"), "a small picture is not blown up");
     key(&right);
