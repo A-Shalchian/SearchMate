@@ -880,6 +880,7 @@ impl Pane {
 
     pub fn after_change(&self, reveal: Reveal, said: &str) {
         *self.after_load.borrow_mut() = Some(said.to_owned());
+        self.pick_first_hit.set(false);
         self.drop_index();
         self.load(reveal, false);
     }
