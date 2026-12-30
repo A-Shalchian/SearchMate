@@ -51,6 +51,8 @@ pub(super) struct Edits {
     ready: RefCell<Option<(PathBuf, Image)>>,
     files: Cell<u32>,
     busy: Cell<bool>,
+    /// Everything on the pages counts as saved afterwards, so nothing may change until then.
+    saving: Cell<bool>,
     leaving: Cell<bool>,
 }
 
@@ -72,6 +74,7 @@ impl Default for Edits {
             ready: RefCell::default(),
             files: Cell::new(0),
             busy: Cell::new(false),
+            saving: Cell::new(false),
             leaving: Cell::new(false),
         }
     }
@@ -374,6 +377,9 @@ impl Reader {
     }
 
     pub(super) fn choose(&self, i: i32) {
+        if self.edits.saving.get() && i >= 0 {
+            return;
+        }
         self.edits.noted.set(false);
         if self.ui.get_chosen() == i {
             return;
@@ -400,6 +406,9 @@ impl Reader {
     }
 
     fn type_item(&self, i: usize, text: &str) {
+        if self.edits.saving.get() {
+            return;
+        }
         self.remember_once();
         if let Some(item) = self.edits.placed.borrow_mut().get_mut(i) {
             item.text = text.to_owned();
@@ -408,7 +417,7 @@ impl Reader {
     }
 
     fn move_item(&self, i: usize, by_x: f32, by_y: f32) {
-        if by_x == 0.0 && by_y == 0.0 {
+        if (by_x == 0.0 && by_y == 0.0) || self.edits.saving.get() {
             return;
         }
         self.remember_once();
@@ -539,6 +548,7 @@ impl Reader {
             let result = work();
             on_ui_thread(move |r| {
                 r.edits.busy.set(false);
+                r.edits.saving.set(false);
                 r.ui.set_note(SharedString::new());
                 done(r, result);
             });
@@ -579,6 +589,7 @@ impl Reader {
             })?;
             Ok((whole, to))
         };
+        self.edits.saving.set(true);
         self.in_background("Saving", work, |r, done| match done {
             Ok((whole, to)) => {
                 if r.edits.leaving.get() {
