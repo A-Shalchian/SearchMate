@@ -145,6 +145,11 @@ impl Editor {
         (outer.has((x, y)) && on.contains(&true)).then_some(on)
     }
 
+    /// The mouse stops on the last pixel, and an area ends after it.
+    fn to_the_end(&self, (x, y): (i32, i32)) -> (i32, i32) {
+        (if x >= self.shot.w - 1 { self.shot.w } else { x }, if y >= self.shot.h - 1 { self.shot.h } else { y })
+    }
+
     pub fn press(&mut self, at: (i32, i32)) -> Then {
         self.mouse = at;
         let Some(a) = self.picked else {
@@ -200,10 +205,17 @@ impl Editor {
                     dy = dy.clamp(-a.y, self.shot.h - a.h - a.y);
                 }
                 let shift = |on: bool, by: i32| if on { by } else { 0 };
-                let new = Area::between(
+                let mut new = Area::between(
                     (a.x + shift(on[0], dx), a.y + shift(on[1], dy)),
                     (a.x + a.w + shift(on[2], dx), a.y + a.h + shift(on[3], dy)),
                 );
+                let end = self.to_the_end(at);
+                if on[2] && !on[0] && end.0 == self.shot.w {
+                    new.w = end.0 - new.x;
+                }
+                if on[3] && !on[1] && end.1 == self.shot.h {
+                    new.h = end.1 - new.y;
+                }
                 self.picked = Some(new.within(&self.shot.all())).filter(|n| !n.empty()).or(self.picked);
             }
             _ => {}
@@ -215,7 +227,7 @@ impl Editor {
         self.moved(at);
         match std::mem::replace(&mut self.drag, Drag::None) {
             Drag::Pick(from) => {
-                let drawn = Area::between(from, at).within(&self.shot.all());
+                let drawn = Area::between(from, self.to_the_end(at)).within(&self.shot.all());
                 self.picked = if drawn.w > 4 && drawn.h > 4 { Some(drawn) } else { self.target() };
                 if self.picked.is_some() { Then::Picked } else { Then::Redraw }
             }
@@ -332,7 +344,7 @@ impl Editor {
     pub fn paint(&self, dc: HDC) {
         self.dark.copy(self.dark.all(), dc, 0, 0);
         let shown = match (&self.drag, self.picked) {
-            (Drag::Pick(from), _) if *from != self.mouse => Some(Area::between(*from, self.mouse).within(&self.shot.all())),
+            (Drag::Pick(from), _) if *from != self.mouse => Some(Area::between(*from, self.to_the_end(self.mouse)).within(&self.shot.all())),
             (_, None) => self.target(),
             (_, picked) => picked,
         };

@@ -99,6 +99,13 @@ fn an_edge_can_be_moved_and_never_leaves_the_screen() {
 }
 
 #[test]
+fn the_last_pixels_can_be_picked() {
+    let mut e = editor();
+    drag(&mut e, (0, 0), (999, 699));
+    assert_eq!(e.picked, Some(Area { x: 0, y: 0, w: 1000, h: 700 }));
+}
+
+#[test]
 fn moving_the_picked_part_keeps_its_size() {
     let mut e = editor();
     drag(&mut e, (200, 200), (600, 500));
