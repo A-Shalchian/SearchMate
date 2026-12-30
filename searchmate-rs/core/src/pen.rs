@@ -180,6 +180,9 @@ pub fn retype(doc: &mut Document, page: u32, from: usize, to: usize, text: &str)
     let kept: Vec<usize> = unique((old.len() - tail..old.len()).filter_map(glyph));
     let before = (0..same).rev().find_map(glyph);
     let start = removed.first().copied().or(before).ok_or(LOST)?;
+    if removed.iter().chain([&start]).any(|g| pieces[glyphs[*g].piece].hidden) {
+        return Err(LOST.into());
+    }
     let source = |g: usize| &sheet.sources[pieces[glyphs[g].piece].step];
     let home = source(start).clone();
     let elsewhere = |g: &usize| source(*g).part != home.part || source(*g).prefix != home.prefix;

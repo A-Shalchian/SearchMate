@@ -37,6 +37,8 @@ pub struct Piece {
     pub letter_gap: f64,
     pub word_gap: f64,
     pub color: [f64; 3],
+    /// Scans have such text over the picture, so that it can be searched.
+    pub hidden: bool,
 }
 
 pub fn follow<'a>(doc: &'a Document, of: &'a Object) -> Option<&'a Object> {
@@ -186,7 +188,7 @@ impl Sheet {
     }
 
     pub fn pieces(&self) -> Vec<Piece> {
-        let start = Piece { step: 0, at: 0, font: Vec::new(), size: 0.0, letter_gap: 0.0, word_gap: 0.0, color: [0.0; 3] };
+        let start = Piece { step: 0, at: 0, font: Vec::new(), size: 0.0, letter_gap: 0.0, word_gap: 0.0, color: [0.0; 3], hidden: false };
         let (mut now, mut kept, mut out) = (start, Vec::new(), Vec::new());
         for (i, step) in self.steps.iter().enumerate() {
             let number = |at: usize| step.operands.get(at).and_then(|n| n.as_float().ok()).unwrap_or(0.0) as f64;
@@ -195,6 +197,7 @@ impl Sheet {
                 "Q" => now = kept.pop().unwrap_or(now),
                 "Tc" => now.letter_gap = number(0),
                 "Tw" => now.word_gap = number(0),
+                "Tr" => now.hidden = number(0) == 3.0,
                 "Tf" => {
                     now.font = step.operands.first().and_then(|n| n.as_name().ok()).unwrap_or_default().to_vec();
                     now.size = number(1);
