@@ -5,7 +5,7 @@ use crate::pane_ui::PaneUi;
 use crate::remote::{self, is_away};
 use crate::rows::Rows;
 use crate::tab::{self, Tab};
-use crate::{Explorer, TabItem, app, count, on_ui_thread};
+use crate::{Explorer, TabItem, app, count, on_ui_thread, with_app};
 use searchmate_core::index::Filter;
 use searchmate_core::watch::Watch;
 use searchmate_core::query::Query;
@@ -451,7 +451,25 @@ impl Pane {
         self.selection_changed();
     }
 
+    /// The name box is gone once its row is scrolled away, and then it can't say that it lost the keyboard.
+    fn end_lost_rename(&self) {
+        const TIME_FOR_THE_BOX: Duration = Duration::from_millis(50);
+        if self.renaming.borrow().is_none() {
+            return;
+        }
+        let (side, id) = (self.side, self.ui.get_rename_id());
+        Timer::single_shot(TIME_FOR_THE_BOX, move || {
+            with_app(|app| {
+                let pane = &app.panes[side];
+                if pane.renaming.borrow().is_some() && pane.ui.get_rename_id() == id {
+                    pane.stop_rename();
+                }
+            })
+        });
+    }
+
     pub fn press_row(&self, row: usize, ctrl: bool, shift: bool, right: bool) {
+        self.end_lost_rename();
         self.shrink_to.set(None);
         if row >= self.rows.items().len() {
             return;
@@ -482,6 +500,7 @@ impl Pane {
     }
 
     pub fn press_empty(&self, ctrl: bool) {
+        self.end_lost_rename();
         *self.marquee_base.borrow_mut() = if ctrl { self.rows.selected() } else { Vec::new() };
         if !ctrl {
             self.select_none();
