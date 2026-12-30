@@ -153,8 +153,13 @@ impl Pane {
         self.side == 0 || self.ui.win.get_split()
     }
 
+    /// Nothing when the pane was closed. Work that began before then can still come back to it.
     pub fn path(&self) -> PathBuf {
-        self.tabs.borrow()[self.active.get()].path.clone()
+        self.tabs.borrow().get(self.active.get()).map(|t| t.path.clone()).unwrap_or_default()
+    }
+
+    fn is_closed(&self) -> bool {
+        self.tabs.borrow().is_empty()
     }
 
     /// The rows are deleted items, which can only be restored. A search in other places can still list normal files here.
@@ -198,6 +203,9 @@ impl Pane {
     }
 
     pub fn go(&self, path: PathBuf) {
+        if self.is_closed() {
+            return;
+        }
         self.tabs.borrow_mut()[self.active.get()].go(path);
         self.open_location(Reveal::Top);
     }
@@ -250,6 +258,9 @@ impl Pane {
     }
 
     pub fn load(&self, reveal: Reveal, only_if_changed: bool) {
+        if self.is_closed() {
+            return;
+        }
         let id = self.load_id.get() + 1;
         self.load_id.set(id);
         self.loading.set(true);
@@ -817,7 +828,7 @@ impl Pane {
             on_ui_thread(move |app| {
                 let pane = &app.panes[side];
                 match (file_name, path.parent()) {
-                    (Some(name), Some(parent)) => {
+                    (Some(name), Some(parent)) if !pane.is_closed() => {
                         pane.tabs.borrow_mut()[pane.active.get()].go(parent.to_path_buf());
                         pane.open_location(Reveal::Names(vec![name]));
                     }
@@ -886,7 +897,7 @@ impl Pane {
     }
 
     pub fn sleep(&self) {
-        if self.tabs.borrow().is_empty() {
+        if self.is_closed() {
             return;
         }
         *self.reveal_on_wake.borrow_mut() = self.keep_place();
