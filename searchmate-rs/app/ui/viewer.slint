@@ -151,6 +151,9 @@ export component ViewerWindow inherits Window {
                 if (e.text == Key.DownArrow) { root.move(root.columns); return accept; }
                 if (e.text == Key.Return && root.current >= 0) { root.open-inside(root.current); return accept; }
             }
+            if (root.pages > 1 && e.text == Key.PageUp) { root.command("previous-page"); return accept; }
+            if (root.pages > 1 && e.text == Key.PageDown) { root.command("next-page"); return accept; }
+            if (root.media && e.text == "p") { root.command("play"); return accept; }
             if (e.text == Key.LeftArrow) { root.command("previous"); return accept; }
             if (e.text == Key.RightArrow) { root.command("next"); return accept; }
             if (e.text == "+" || e.text == "=") { root.zoom-to(root.zoom * 1.25, 0px, 0px); return accept; }
