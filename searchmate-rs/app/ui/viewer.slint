@@ -115,6 +115,8 @@ export component ViewerWindow inherits Window {
     forward-focus: keys;
     init => { Palette.color-scheme = Theme.dark ? ColorScheme.dark : ColorScheme.light; }
     changed wanted => { root.size-changed(); }
+    changed area-w => { root.keep-inside(); }
+    changed area-h => { root.keep-inside(); }
 
     public function zoom-to(new: float, x: length, y: length) {
         let next = clamp(new, 1, max(1, 8 / root.fit));
