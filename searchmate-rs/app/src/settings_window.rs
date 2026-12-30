@@ -95,6 +95,14 @@ fn connect(ui: &SettingsWindow) {
             with_window(|ui| ui.set_snap_note(if taken { TAKEN } else { "" }.into()));
             save(config::SNAP, json!(on));
         }
+        "tasks" | "replace-tasks" => {
+            let owner = owner();
+            std::thread::spawn(move || {
+                let done = if key == "tasks" && on { Ok(()) } else { system::replace_task_manager(on, owner) };
+                let done = done.and_then(|()| if key == "tasks" { config::set(config::TASKS, json!(on)) } else { Ok(()) });
+                let _ = slint::invoke_from_event_loop(move || say(done));
+            });
+        }
         "photos" => {
             let done = system::program().map(|exe| system::offer_for_photos(&exe, on));
             say(done.unwrap_or_else(|| Err(std::io::Error::other("A part of SearchMate is missing. Install it again."))));
@@ -115,7 +123,7 @@ fn connect(ui: &SettingsWindow) {
     ui.on_keys(|text, ctrl, shift, alt, win| change_hotkey(&text, [ctrl, shift, alt, win], false));
     ui.on_snap_keys_pressed(|text, ctrl, shift, alt, win| change_hotkey(&text, [ctrl, shift, alt, win], true));
     ui.on_add_folder(|| {
-        let owner = WINDOW.with_borrow(|w| w.as_ref().and_then(|ui| ui.window().with_winit_window(|w| glass::hwnd(w)))).unwrap_or(0);
+        let owner = owner();
         std::thread::spawn(move || {
             let Some(folder) = shell::pick_folder(owner) else { return };
             let _ = slint::invoke_from_event_loop(move || {
@@ -171,6 +179,10 @@ fn connect(ui: &SettingsWindow) {
     ui.on_leave(|| drop(slint::quit_event_loop()));
 }
 
+fn owner() -> isize {
+    WINDOW.with_borrow(|w| w.as_ref().and_then(|ui| ui.window().with_winit_window(|w| glass::hwnd(w)))).unwrap_or(0)
+}
+
 fn is_welcome() -> bool {
     WINDOW.with_borrow(|w| w.as_ref().is_some_and(SettingsWindow::get_welcome))
 }
@@ -218,6 +230,7 @@ fn refresh(ui: &SettingsWindow) {
     ui.set_preview(config.preview);
     ui.set_snap(config.snap);
     ui.set_tasks(config.tasks);
+    ui.set_replace_tasks(system::replaces_task_manager());
     ui.set_space_preview(config.space_preview);
     ui.set_photos(system::is_offered_for_photos());
     ui.set_recent_count(config.recent.len() as i32);

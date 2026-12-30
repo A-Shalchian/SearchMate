@@ -114,3 +114,29 @@ fn takes_the_busiest_graphics_engine() {
     let (total, programs) = busiest_engines(&[engine(10, 0, 30.0), engine(11, 0, 25.0), engine(10, 1, 40.0), ("odd".into(), 99.0)]);
     assert_eq!((total, programs[&10], programs[&11]), (55.0, 40.0, 25.0));
 }
+
+#[test]
+fn windows_gets_back_what_it_started_before() {
+    use crate::takeover::*;
+    use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, RegDeleteTreeW};
+    let key = format!("Software\\SearchMateTasksTest{}", std::process::id());
+    let now = || read(HKEY_CURRENT_USER, &key, "Debugger");
+    let ours = std::path::Path::new("C:\\a b\\SearchMateTasks.exe");
+    put_back(HKEY_CURRENT_USER, &key).unwrap();
+    for _ in 0..2 {
+        point_at(HKEY_CURRENT_USER, &key, ours).unwrap();
+        assert_eq!(now().unwrap(), "\"C:\\a b\\SearchMateTasks.exe\"");
+    }
+    put_back(HKEY_CURRENT_USER, &key).unwrap();
+    assert_eq!(now(), None);
+
+    write(HKEY_CURRENT_USER, &key, "Debugger", "other.exe").unwrap();
+    put_back(HKEY_CURRENT_USER, &key).unwrap();
+    assert_eq!(now().unwrap(), "other.exe", "a setting that is not ours stays");
+    for _ in 0..2 {
+        point_at(HKEY_CURRENT_USER, &key, ours).unwrap();
+    }
+    put_back(HKEY_CURRENT_USER, &key).unwrap();
+    assert_eq!((now().unwrap().as_str(), read(HKEY_CURRENT_USER, &key, "BeforeSearchMate")), ("other.exe", None));
+    unsafe { RegDeleteTreeW(HKEY_CURRENT_USER, crate::wide(&key).as_ptr()) };
+}

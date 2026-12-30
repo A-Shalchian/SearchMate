@@ -1016,6 +1016,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 let _ = system::start_with_windows(&exe, false);
                 let _ = system::set_main_explorer(&exe, false);
                 let _ = system::offer_for_photos(&exe, false);
+                let _ = system::replace_task_manager(false, 0);
             }
             return Ok(());
         }

@@ -2,11 +2,13 @@ use crate::fileops::{ODD_NAME, misread};
 use crate::shell::init_thread;
 use std::io;
 use std::path::{Path, PathBuf};
-use windows::Win32::Foundation::HWND;
+use windows::Win32::Foundation::{CloseHandle, HWND};
 use windows::Win32::System::Com::{CLSCTX_ALL, CoCreateInstance, IPersistFile};
+use windows::Win32::System::Threading::{GetExitCodeProcess, INFINITE, WaitForSingleObject};
 use windows::Win32::UI::Shell::{
     DWPOS_FILL, DesktopWallpaper, IDesktopWallpaper, IShellLinkW, OAIF_ALLOW_REGISTRATION, OAIF_EXEC,
-    OPENASINFO, SHOP_FILEPATH, SHObjectProperties, SHOpenWithDialog, ShellExecuteW, ShellLink,
+    OPENASINFO, SHOP_FILEPATH, SHObjectProperties, SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW,
+    SHOpenWithDialog, ShellExecuteExW, ShellExecuteW, ShellLink,
 };
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 use windows::core::{HSTRING, Interface, PCWSTR, w};
@@ -44,6 +46,33 @@ pub fn run_as_admin(path: &Path, owner: isize) -> io::Result<()> {
     let started = unsafe { ShellExecuteW(Some(HWND(owner as _)), w!("runas"), &text(path), None, &folder, SW_SHOWNORMAL) };
     let e = windows::core::Error::from_thread();
     if started.0 as usize > 32 || given_up(&e) { Ok(()) } else { Err(e.into()) }
+}
+
+/// Blocks until the program is done. Fails when the user says no, or when the program does.
+pub fn run_as_admin_and_wait(program: &Path, argument: &str, owner: isize) -> io::Result<()> {
+    init_thread();
+    let (file, argument) = (text(program), HSTRING::from(argument));
+    let mut info = SHELLEXECUTEINFOW {
+        cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
+        fMask: SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC,
+        hwnd: HWND(owner as _),
+        lpVerb: w!("runas"),
+        lpFile: PCWSTR(file.as_ptr()),
+        lpParameters: PCWSTR(argument.as_ptr()),
+        nShow: SW_SHOWNORMAL.0,
+        ..Default::default()
+    };
+    unsafe {
+        if let Err(e) = ShellExecuteExW(&mut info) {
+            return Err(if given_up(&e) { io::Error::other("Windows needs your permission for it.") } else { e.into() });
+        }
+        let mut code = 1;
+        WaitForSingleObject(info.hProcess, INFINITE);
+        let done = GetExitCodeProcess(info.hProcess, &mut code);
+        let _ = CloseHandle(info.hProcess);
+        done?;
+        if code == 0 { Ok(()) } else { Err(io::Error::other("Windows did not allow the change.")) }
+    }
 }
 
 fn given_up(e: &windows::core::Error) -> bool {

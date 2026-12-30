@@ -3,6 +3,7 @@
 mod computer;
 mod list;
 mod program;
+mod takeover;
 #[cfg(test)]
 mod tests;
 
@@ -100,10 +101,17 @@ fn allow_dark() {
 }
 
 fn main() {
+    let arg = std::env::args().nth(1);
+    if let Some(code) = takeover::ran(arg.as_deref()) {
+        std::process::exit(code);
+    }
+    if takeover::started_newest() {
+        return;
+    }
     unsafe {
         let class = wide("SearchMateTasks");
         let open = FindWindowW(class.as_ptr(), null());
-        if !open.is_null() && std::env::args().nth(1).as_deref() != Some(AGAIN) {
+        if !open.is_null() && arg.as_deref() != Some(AGAIN) {
             ShowWindow(open, SW_RESTORE);
             SetForegroundWindow(open);
             return;

@@ -132,6 +132,7 @@ component Tools inherits Card {
     in property <bool> photos;
     in property <bool> space-preview;
     in property <bool> tasks;
+    in property <bool> replace-tasks;
     callback set-switch(string, bool);
     callback keys(string, bool, bool, bool, bool);
     title: "Tools";
@@ -173,6 +174,11 @@ component Tools inherits Card {
         note: "Shows what runs on the computer. Type tasks in the search bar to open it";
         Switch { label: "Task manager"; on: root.tasks; toggled(on) => { root.set-switch("tasks", on); } }
     }
+    if root.tasks: Line {
+        label: "Use it instead of Windows' own";
+        note: "Opens from the taskbar and with Ctrl+Shift+Esc, for everyone on this computer. Windows asks for your permission";
+        Switch { label: "Use our task manager instead of Windows' own"; on: root.replace-tasks; toggled(on) => { root.set-switch("replace-tasks", on); } }
+    }
 }
 
 export component SettingsWindow inherits Window {
@@ -197,6 +203,7 @@ export component SettingsWindow inherits Window {
     in property <bool> space-preview;
     in property <bool> photos;
     in property <bool> tasks;
+    in property <bool> replace-tasks;
     /// The first screen after installing: only what matters on the first day.
     in property <bool> welcome;
     property <bool> touched;
@@ -287,6 +294,7 @@ export component SettingsWindow inherits Window {
                     photos: root.photos;
                     space-preview: root.space-preview;
                     tasks: root.tasks;
+                    replace-tasks: root.replace-tasks;
                     set-switch(name, on) => { root.touched = true; root.set-switch(name, on); }
                     keys(text, ctrl, shift, alt, win) => { root.snap-keys-pressed(text, ctrl, shift, alt, win); }
                 }

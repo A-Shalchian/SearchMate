@@ -2,7 +2,7 @@ use crate::config;
 use crate::inbox::{self, Ask};
 use std::io;
 use std::path::{Path, PathBuf};
-use windows_registry::{CURRENT_USER, Key};
+use windows_registry::{CURRENT_USER, Key, LOCAL_MACHINE};
 use windows_sys::Win32::UI::Shell::{SHCNE_ASSOCCHANGED, SHCNF_IDLIST, SHChangeNotify, SetCurrentProcessExplicitAppUserModelID};
 use windows_sys::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow;
 
@@ -185,6 +185,29 @@ pub fn open_tool(name: &str) -> io::Result<()> {
     let process = std::process::Command::new(std::env::current_exe()?.with_file_name(name)).spawn()?.id();
     unsafe { AllowSetForegroundWindow(process) };
     Ok(())
+}
+
+/// Whether Windows opens our task manager from the taskbar and with Ctrl+Shift+Esc.
+pub fn replaces_task_manager() -> bool {
+    const KEY: &str = "SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Image File Execution Options\\taskmgr.exe";
+    let command = LOCAL_MACHINE.open(KEY).and_then(|k| k.get_string("Debugger"));
+    command.is_ok_and(|c| c.to_lowercase().contains(&TASKS.to_lowercase()))
+}
+
+/// Windows asks the user for permission first, so this waits for the answer.
+pub fn replace_task_manager(on: bool, owner: isize) -> io::Result<()> {
+    if replaces_task_manager() == on {
+        return Ok(());
+    }
+    let exe = std::env::current_exe()?.with_file_name(TASKS);
+    if !exe.is_file() {
+        return Err(io::Error::other(MISSING));
+    }
+    if on {
+        text(CURRENT_USER.create("Software\\SearchMate").and_then(|k| k.set_string("Tasks", exe.to_string_lossy())))?;
+    }
+    crate::verbs::run_as_admin_and_wait(&exe, if on { "--replace-windows" } else { "--give-back-windows" }, owner)?;
+    if replaces_task_manager() == on { Ok(()) } else { Err(io::Error::other("Windows did not allow the change.")) }
 }
 
 /// Shows a file in a window of its own.
