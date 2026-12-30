@@ -105,8 +105,9 @@ fn act(hwnd: HWND, then: Then) {
         }
         Then::Copy | Then::Save => {
             let Some(picture) = result() else { return };
-            let done = copy(hwnd, &picture) && (then == Then::Copy || new_file().is_some_and(|f| draw::save(&picture, &f)));
-            if done {
+            let saved = then == Then::Copy || new_file().is_some_and(|f| draw::save(&picture, &f));
+            let copied = copy(hwnd, &picture);
+            if if then == Then::Copy { copied } else { saved } {
                 unsafe { DestroyWindow(hwnd) };
             } else {
                 let text = wide(if then == Then::Copy { "Another program is using the clipboard. Try again." } else { "The picture could not be saved." });
