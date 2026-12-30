@@ -455,7 +455,8 @@ impl Reader {
     fn start_line(&self, x: f32, y: f32) {
         self.edits.waiting.set(None);
         let page = self.strip.borrow().at(y);
-        if self.letters.borrow().get(page as usize).is_none_or(|l| l.is_none()) {
+        // After a change the letters from before it stay in place until the page is read again.
+        if page >= self.read.get() || self.letters.borrow().get(page as usize).is_none_or(|l| l.is_none()) {
             self.edits.waiting.set(Some((x, y)));
             return self.note("Reading the text of this page");
         }
