@@ -140,7 +140,12 @@ fn main() {
             return;
         }
         let px = |n: i32| n * GetDpiForWindow(window) as i32 / 96;
-        SetWindowPos(window, null_mut(), 0, 0, px(1020), px(660), SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+        let mut now = RECT::default();
+        GetWindowRect(window, &mut now);
+        let mut screen = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+        GetMonitorInfoW(MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST), &mut screen);
+        let [x, y, wide, tall] = fit([now.left, now.top, px(1020), px(660)], screen.rcWork);
+        SetWindowPos(window, null_mut(), x, y, wide, tall, SWP_NOZORDER | SWP_NOACTIVATE);
         ShowWindow(window, SW_SHOWNORMAL);
         computer::watch();
         let mut msg = MSG::default();
@@ -151,6 +156,12 @@ fn main() {
             }
         }
     }
+}
+
+/// Moves and shrinks a window until all of it is on the screen.
+fn fit([x, y, wide, tall]: [i32; 4], screen: RECT) -> [i32; 4] {
+    let (wide, tall) = (wide.min(screen.right - screen.left), tall.min(screen.bottom - screen.top));
+    [x.min(screen.right - wide).max(screen.left), y.min(screen.bottom - tall).max(screen.top), wide, tall]
 }
 
 /// SEARCHMATE_AT=x,y opens the window at that spot, so testing can stay away from the main screen.

@@ -125,6 +125,13 @@ fn letters_go_to_the_next_program_with_them() {
 }
 
 #[test]
+fn the_window_stays_on_the_screen() {
+    let screen = windows_sys::Win32::Foundation::RECT { left: -1366, top: 0, right: 0, bottom: 728 };
+    assert_eq!(crate::fit([-1000, 100, 1275, 825], screen), [-1275, 0, 1275, 728]);
+    assert_eq!(crate::fit([-1300, 20, 500, 400], screen), [-1300, 20, 500, 400]);
+}
+
+#[test]
 fn windows_gets_back_what_it_started_before() {
     use crate::takeover::*;
     use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, RegDeleteTreeW};
