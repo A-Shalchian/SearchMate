@@ -190,7 +190,8 @@ unsafe extern "system" fn key_pressed(code: i32, w: WPARAM, l: LPARAM) -> LRESUL
             }
             _ => Act::Pass,
         };
-        if up && info.vkCode != SPACE && (0x30..=0x5A).contains(&info.vkCode) {
+        // Letters, numbers, the number pad and signs.
+        if matches!(info.vkCode, 0x30..=0x5A | 0x60..=0x6F | 0xBA..=0xE2) {
             LAST_KEY.set(info.time);
         }
         if act == Act::Open {
