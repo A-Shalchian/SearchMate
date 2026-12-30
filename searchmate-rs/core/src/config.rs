@@ -26,6 +26,7 @@ pub const COLORS: [&str; 6] = ["gray", "black", "blue", "purple", "green", "rose
 pub const SPACE_PREVIEW: &str = "spacePreview";
 pub const SNAP: &str = "screenshots";
 pub const SNAP_KEYS: &str = "screenshotKeys";
+pub const TASKS: &str = "tasks";
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Glass {
@@ -57,6 +58,8 @@ pub struct Config {
     /// Whether `snap_keys` takes a screenshot.
     pub snap: bool,
     pub snap_keys: String,
+    /// Whether the search bar and the tray menu offer the task manager.
+    pub tasks: bool,
     /// Newest first.
     pub recent: Vec<String>,
     /// The newest version the user was already told about.
@@ -234,6 +237,7 @@ fn parse(text: &str) -> Config {
         space_preview: all[SPACE_PREVIEW].as_bool().unwrap_or(false),
         snap: all[SNAP].as_bool().unwrap_or(false),
         snap_keys: all[SNAP_KEYS].as_str().unwrap_or("F9").to_owned(),
+        tasks: all[TASKS].as_bool().unwrap_or(true),
         recent: list("recentSearches"),
         update_shown: all["updateShown"].as_str().unwrap_or_default().to_owned(),
     }
@@ -242,6 +246,14 @@ fn parse(text: &str) -> Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tools_that_take_a_key_start_switched_off() {
+        let c = parse("{}");
+        assert!(!c.snap && !c.space_preview && c.tasks);
+        let c = parse(r#"{"screenshots":true,"tasks":false}"#);
+        assert!(c.snap && !c.tasks);
+    }
 
     #[test]
     fn settings_from_version_1_are_understood() {

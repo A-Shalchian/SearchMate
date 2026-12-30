@@ -57,6 +57,7 @@ fn show_tray_state() {
     TRAY.with_borrow(|tray| {
         if let Some(tray) = tray {
             tray.show_state(system::starts_with_windows(), system::is_main_explorer());
+            CONFIG.with_borrow(|c| tray.show_tools(c.snap, c.tasks));
         }
     });
 }
@@ -138,7 +139,10 @@ fn refresh_apps(ui: &SearchWindow) {
     APPS_READ.set(Some(Instant::now()));
     let weak = ui.as_weak();
     std::thread::spawn(move || {
-        let apps = apps::list();
+        let own = apps::own(&config::load());
+        let mut apps = apps::list();
+        apps.retain(|app| !own.iter().any(|o| o.name == app.name));
+        apps.extend(own);
         let _ = weak.upgrade_in_event_loop(move |ui| {
             APPS.set(apps);
             if ui.window().is_visible() {
@@ -150,11 +154,11 @@ fn refresh_apps(ui: &SearchWindow) {
 
 fn app_item(app: &AppEntry) -> (Hit, ResultItem) {
     let icon = ICONS.with_borrow_mut(|icons| {
-        let load = || shell::thumbnail(&app.path(), ICON_PX).map(|i| rows::to_thumbnail(&i)).unwrap_or_default();
-        icons.entry(app.id.clone()).or_insert_with(load).clone()
+        let load = || shell::thumbnail(&app.path, ICON_PX).map(|i| rows::to_thumbnail(&i)).unwrap_or_default();
+        icons.entry(app.path.clone()).or_insert_with(load).clone()
     });
     let item = ResultItem { name: app.name.as_str().into(), path: "App".into(), icon, ..Default::default() };
-    (Hit { name: app.name.clone(), path: app.path(), is_dir: false, score: 0 }, item)
+    (Hit { name: app.name.clone(), path: app.path.clone(), is_dir: false, score: 0 }, item)
 }
 
 fn to_item(h: &Hit) -> ResultItem {
@@ -238,6 +242,10 @@ fn settings_changed(ui: &SearchWindow) {
     }
     if (&old.hotkey, old.snap, &old.snap_keys) != (&new.hotkey, new.snap, &new.snap_keys) {
         listen_for_keys();
+    }
+    if (old.snap, old.tasks) != (new.snap, new.tasks) {
+        APPS_READ.set(None);
+        show_tray_state();
     }
 }
 
@@ -324,7 +332,7 @@ fn show_preview(ui: &SearchWindow) {
             return;
         }
         shell::init_thread();
-        let (info, content) = if hit.path.starts_with(apps::FOLDER) {
+        let (info, content) = if apps::is_app_path(&hit.path) {
             ("App".to_owned(), Content::Picture(shell::thumbnail(&hit.path, APP_PX)))
         } else {
             let path = Path::new(&hit.path);
@@ -385,7 +393,7 @@ fn activate(ui: &SearchWindow, i: i32, action: Action) {
     }
     if let Some(path) = path_at(i) {
         config::remember_search(&query);
-        let action = if path.starts_with(apps::FOLDER) { Action::Open } else { action };
+        let action = if apps::is_app_path(&path) { Action::Open } else { action };
         if !action.run(&path) {
             return ui.set_note(ODD_NAME.into());
         }
@@ -506,7 +514,7 @@ pub fn run(hidden: bool) -> Result<(), slint::PlatformError> {
     });
 
     ui.on_copy_path(|i| {
-        if let Some(path) = path_at(i).filter(|p| !p.starts_with(apps::FOLDER)) {
+        if let Some(path) = path_at(i).filter(|p| !apps::is_app_path(p)) {
             Action::Copy.run(&path);
         }
     });

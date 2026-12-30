@@ -124,6 +124,57 @@ component ShortcutButton inherits Rectangle {
     TouchArea { clicked => { capture.focus(); } }
 }
 
+component Tools inherits Card {
+    in property <bool> main-explorer;
+    in property <bool> snap;
+    in property <string> snap-keys;
+    in property <string> snap-note;
+    in property <bool> photos;
+    in property <bool> space-preview;
+    in property <bool> tasks;
+    callback set-switch(string, bool);
+    callback keys(string, bool, bool, bool, bool);
+    title: "Tools";
+    Line {
+        label: "Main file explorer";
+        note: "Win+E and folders from other apps open in SearchMate";
+        Switch { label: "Main file explorer"; on: root.main-explorer; toggled(on) => { root.set-switch("main-explorer", on); } }
+    }
+    Line {
+        label: "Screenshots";
+        note: capture.waiting ? "Press the new keys now. Esc keeps the old ones." : root.snap-note != "" ? root.snap-note : "Copies a part of the screen or a window";
+        HorizontalLayout {
+            spacing: 14px;
+            capture := ShortcutButton {
+                visible: root.snap;
+                width: root.snap ? 190px : 0px;
+                label: "Shortcut for screenshots";
+                shortcut: root.snap-keys;
+                keys(text, ctrl, shift, alt, win) => { root.keys(text, ctrl, shift, alt, win); }
+            }
+            VerticalLayout {
+                alignment: center;
+                Switch { label: "Screenshots"; on: root.snap; toggled(on) => { root.set-switch("snap", on); } }
+            }
+        }
+    }
+    Line {
+        label: "Photos and PDFs";
+        note: "Windows asks you to choose SearchMate for each kind of file";
+        Switch { label: "Photos and PDFs"; on: root.photos; toggled(on) => { root.set-switch("photos", on); } }
+    }
+    Line {
+        label: "Preview with Space";
+        note: "Shows the selected file large, also on the desktop and in Windows' own explorer";
+        Switch { label: "Preview with Space"; on: root.space-preview; toggled(on) => { root.set-switch("space-preview", on); } }
+    }
+    Line {
+        label: "Task manager";
+        note: "Shows what runs on the computer. Type tasks in the search bar to open it";
+        Switch { label: "Task manager"; on: root.tasks; toggled(on) => { root.set-switch("tasks", on); } }
+    }
+}
+
 export component SettingsWindow inherits Window {
     in property <string> hotkey;
     in property <string> hotkey-note;
@@ -145,6 +196,7 @@ export component SettingsWindow inherits Window {
     in property <string> snap-note;
     in property <bool> space-preview;
     in property <bool> photos;
+    in property <bool> tasks;
     in property <string> version;
     in property <string> update-text;
     in property <string> update-button: "Check for updates";
@@ -197,6 +249,18 @@ export component SettingsWindow inherits Window {
                 alignment: start;
 
                 if root.problem != "": Text { accessible-live-region: assertive; text: root.problem; color: Theme.bad; wrap: word-wrap; }
+
+                Tools {
+                    main-explorer: root.main-explorer;
+                    snap: root.snap;
+                    snap-keys: root.snap-keys;
+                    snap-note: root.snap-note;
+                    photos: root.photos;
+                    space-preview: root.space-preview;
+                    tasks: root.tasks;
+                    set-switch(name, on) => { root.set-switch(name, on); }
+                    keys(text, ctrl, shift, alt, win) => { root.snap-keys-pressed(text, ctrl, shift, alt, win); }
+                }
 
                 Card {
                     title: "Search bar";
@@ -301,31 +365,6 @@ export component SettingsWindow inherits Window {
                         label: "Start with Windows";
                         note: "Needed for the shortcut to work right after you turn the computer on";
                         Switch { label: "Start with Windows"; on: root.startup; toggled(on) => { root.set-switch("startup", on); } }
-                    }
-                    Line {
-                        label: "Main file explorer";
-                        note: "Win+E and folders from other apps open in SearchMate";
-                        Switch { label: "Main file explorer"; on: root.main-explorer; toggled(on) => { root.set-switch("main-explorer", on); } }
-                    }
-                    Line {
-                        label: "Screenshots";
-                        note: snap-capture.waiting ? "Press the new keys now. Esc keeps the old ones." : root.snap-note != "" ? root.snap-note : "Drag over a part of the screen, or click a window. It is copied at once";
-                        snap-capture := ShortcutButton {
-                            label: "Shortcut for screenshots";
-                            shortcut: root.snap-keys;
-                            keys(text, ctrl, shift, alt, win) => { root.snap-keys-pressed(text, ctrl, shift, alt, win); }
-                        }
-                        Switch { label: "Screenshots"; on: root.snap; toggled(on) => { root.set-switch("snap", on); } }
-                    }
-                    Line {
-                        label: "Preview with Space";
-                        note: "Shows the selected file large, in SearchMate, on the desktop and in Windows' own file explorer";
-                        Switch { label: "Preview with Space"; on: root.space-preview; toggled(on) => { root.set-switch("space-preview", on); } }
-                    }
-                    Line {
-                        label: "Open photos and PDFs";
-                        note: "Windows then asks you to choose SearchMate for each kind of file";
-                        Switch { label: "Open photos and PDFs"; on: root.photos; toggled(on) => { root.set-switch("photos", on); } }
                     }
                     Line {
                         label: "Version " + root.version;

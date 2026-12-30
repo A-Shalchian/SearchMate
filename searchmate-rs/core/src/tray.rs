@@ -33,12 +33,22 @@ pub struct Tray {
     startup: CheckMenuItem,
     main_explorer: CheckMenuItem,
     update: MenuItem,
+    menu: Menu,
+    screenshot: MenuItem,
+    tasks: MenuItem,
 }
+
+/// Where the tools are in the menu, right after the file explorer.
+const TOOLS_AT: usize = 2;
 
 impl Tray {
     pub fn show_state(&self, startup: bool, main_explorer: bool) {
         self.startup.set_checked(startup);
         self.main_explorer.set_checked(main_explorer);
+    }
+
+    pub fn show_tools(&self, screenshot: bool, tasks: bool) {
+        place_tools(&self.menu, [(&self.tasks, tasks), (&self.screenshot, screenshot)]);
     }
 
     pub fn show_tooltip(&self, text: &str) {
@@ -54,6 +64,16 @@ impl Tray {
     /// With `quietly` it only goes into the notification list.
     pub fn notify(&self, title: &str, text: &str, quietly: bool) -> bool {
         crate::toast::show(title, text, quietly, notice_clicked).is_ok() || (!quietly && notify(&self.icon, title, text))
+    }
+}
+
+/// The last one ends up on top.
+fn place_tools(menu: &Menu, tools: [(&MenuItem, bool); 2]) {
+    for (item, on) in tools {
+        let _ = menu.remove(item);
+        if on {
+            let _ = menu.insert(item, TOOLS_AT);
+        }
     }
 }
 
@@ -116,7 +136,7 @@ pub fn create(tooltip: &str, on_command: impl Fn(TrayCommand) + Send + Sync + 's
     let tray = TrayIconBuilder::new()
         .with_icon(icon)
         .with_tooltip(tooltip)
-        .with_menu(Box::new(menu))
+        .with_menu(Box::new(menu.clone()))
         .with_menu_on_left_click(false)
         .build()
         .map_err(|e| e.to_string())?;
@@ -150,12 +170,28 @@ pub fn create(tooltip: &str, on_command: impl Fn(TrayCommand) + Send + Sync + 's
         }
     })));
 
-    Ok(Tray { icon: tray, startup, main_explorer, update })
+    Ok(Tray { icon: tray, startup, main_explorer, update, menu, screenshot, tasks })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tools_leave_the_menu_and_come_back() {
+        let [open, explorer, shot, tasks, settings] = ["open", "explorer", "shot", "tasks", "settings"].map(|t| MenuItem::new(t, true, None));
+        let menu = Menu::new();
+        menu.append_items(&[&open, &explorer, &shot, &tasks, &settings]).unwrap();
+        let after = |shot_on, tasks_on| {
+            place_tools(&menu, [(&tasks, tasks_on), (&shot, shot_on)]);
+            menu.items().iter().map(|i| i.as_menuitem().unwrap().text()).collect::<Vec<_>>().join(" ")
+        };
+        assert_eq!(after(true, true), "open explorer shot tasks settings");
+        assert_eq!(after(false, true), "open explorer tasks settings");
+        assert_eq!(after(false, false), "open explorer settings");
+        assert_eq!(after(false, false), "open explorer settings");
+        assert_eq!(after(true, true), "open explorer shot tasks settings");
+    }
 
     #[test]
     fn long_text_is_cut_and_still_ends() {

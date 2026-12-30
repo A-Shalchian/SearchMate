@@ -3,6 +3,9 @@ use windows::Win32::UI::Shell::{
     BHID_EnumItems, FOLDERID_AppsFolder, IEnumShellItems, IShellItem, KF_FLAG_DEFAULT, SHGetKnownFolderItem, SIGDN,
     SIGDN_NORMALDISPLAY, SIGDN_PARENTRELATIVEPARSING,
 };
+use crate::config::Config;
+use crate::system;
+use std::path::{Path, PathBuf};
 
 /// In front of an app's id, this is a path that Windows can open and draw an icon for.
 pub const FOLDER: &str = "shell:AppsFolder\\";
@@ -10,13 +13,23 @@ pub const FOLDER: &str = "shell:AppsFolder\\";
 #[derive(Clone, Debug, PartialEq)]
 pub struct AppEntry {
     pub name: String,
-    pub id: String,
+    pub path: String,
 }
 
-impl AppEntry {
-    pub fn path(&self) -> String {
-        format!("{FOLDER}{}", self.id)
-    }
+/// The small programs of SearchMate that are switched on. They have no entry in the start menu.
+pub fn own(config: &Config) -> Vec<AppEntry> {
+    let tools = [("SearchMate Screenshot", system::SNAP, config.snap), ("SearchMate Tasks", system::TASKS, config.tasks)];
+    let on = tools.into_iter().filter(|t| t.2);
+    on.filter_map(|(name, file, _)| Some(AppEntry { name: name.into(), path: tool(file)?.to_string_lossy().into_owned() })).collect()
+}
+
+fn tool(file: &str) -> Option<PathBuf> {
+    Some(std::env::current_exe().ok()?.with_file_name(file)).filter(|exe| exe.is_file())
+}
+
+/// Such a path can only be opened, not shown in a folder or edited.
+pub fn is_app_path(path: &str) -> bool {
+    path.starts_with(FOLDER) || [system::SNAP, system::TASKS].into_iter().any(|file| tool(file).is_some_and(|exe| exe == Path::new(path)))
 }
 
 /// Every app in the start menu, from the Store or not. Takes a moment, so call it on a thread of its own.
@@ -39,7 +52,7 @@ fn read() -> windows::core::Result<Vec<AppEntry>> {
             let _ = all.Next(&mut next, None);
             let [Some(item)] = next else { break };
             if let (Some(name), Some(id)) = (text(&item, SIGDN_NORMALDISPLAY), text(&item, SIGDN_PARENTRELATIVEPARSING)) {
-                apps.push(AppEntry { name, id });
+                apps.push(AppEntry { name, path: format!("{FOLDER}{id}") });
             }
         }
     }
@@ -57,7 +70,7 @@ unsafe fn text(item: &IShellItem, form: SIGDN) -> Option<String> {
 
 /// The start menu also has web links, manuals and uninstallers.
 fn is_app(app: &AppEntry) -> bool {
-    let (name, id) = (app.name.to_lowercase(), app.id.to_lowercase());
+    let (name, id) = (app.name.to_lowercase(), app.path.to_lowercase());
     let extra = [".url", ".html", ".htm", ".chm", ".txt", ".pdf", ".rtf"].iter().any(|end| id.ends_with(end));
     !extra && !id.contains("://") && !name.contains("uninstall")
 }
@@ -95,7 +108,7 @@ mod tests {
 
     #[test]
     fn apps_are_found_by_word_and_first_letters() {
-        let app = |name: &str| AppEntry { name: name.into(), id: format!("{name}.exe") };
+        let app = |name: &str| AppEntry { name: name.into(), path: format!("{name}.exe") };
         let apps = ["Visual Studio Code", "Spotify", "Paint", "Codec Pack", "Éditeur"].map(app);
         let names = |query: &str| find(&apps, query, 3).into_iter().map(|a| a.name.as_str()).collect::<Vec<_>>();
         assert_eq!(names("spot"), ["Spotify"]);
@@ -104,7 +117,24 @@ mod tests {
         assert_eq!(names("éd"), ["Éditeur"]);
         assert!(names("otify").is_empty() && names(" ").is_empty());
         assert!(!is_app(&app("Uninstall Spotify")));
-        assert!(!is_app(&AppEntry { name: "Help".into(), id: "C:\\a\\help.URL".into() }));
+        assert!(!is_app(&AppEntry { name: "Help".into(), path: "C:\\a\\help.URL".into() }));
+    }
+
+    #[test]
+    fn own_tools_are_offered_only_when_they_are_on() {
+        let files = [system::SNAP, system::TASKS].map(|f| std::env::current_exe().unwrap().with_file_name(f));
+        for file in &files {
+            std::fs::write(file, "").unwrap();
+        }
+        let names = |snap, tasks| own(&Config { snap, tasks, ..Config::default() }).into_iter().map(|a| a.name).collect::<Vec<_>>();
+        assert_eq!(names(true, true), ["SearchMate Screenshot", "SearchMate Tasks"]);
+        assert_eq!(names(false, true), ["SearchMate Tasks"]);
+        assert!(names(false, false).is_empty());
+        assert!(is_app_path(&files[0].to_string_lossy()) && !is_app_path("C:/elsewhere/SearchMateSnap.exe"));
+        for file in files {
+            std::fs::remove_file(file).unwrap();
+        }
+        assert!(names(true, true).is_empty(), "a missing program is not offered");
     }
 
     #[test]
@@ -113,6 +143,6 @@ mod tests {
         let apps = list();
         println!("{} apps in {:?}", apps.len(), started.elapsed());
         assert!(!apps.is_empty());
-        assert!(crate::shell::thumbnail(&apps[0].path(), 32).is_some(), "{:?} has no icon", apps[0]);
+        assert!(crate::shell::thumbnail(&apps[0].path, 32).is_some(), "{:?} has no icon", apps[0]);
     }
 }

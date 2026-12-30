@@ -193,6 +193,7 @@ fn refresh(ui: &SettingsWindow) {
     ui.set_remember(config.remember);
     ui.set_preview(config.preview);
     ui.set_snap(config.snap);
+    ui.set_tasks(config.tasks);
     ui.set_space_preview(config.space_preview);
     ui.set_photos(system::is_offered_for_photos());
     ui.set_recent_count(config.recent.len() as i32);
