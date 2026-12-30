@@ -58,7 +58,7 @@ fn ends_the_right_program_only() {
 #[test]
 fn never_ends_a_part_of_windows() {
     let row = Row { name: "csrss".into(), pids: vec![std::process::id()], started: vec![0], ..Row::default() };
-    assert_eq!(end(&row), Ended::NotAllowed);
+    assert_eq!(end(&row), Ended::Vital);
 }
 
 fn value<'a>(lines: &'a [Line], label: &str) -> &'a str {

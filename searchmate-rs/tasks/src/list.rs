@@ -204,16 +204,31 @@ pub fn sort(rows: &mut [Row], by: Sort, backwards: bool) {
 }
 
 /// Ending one of these stops Windows at once, or signs the user out.
-const VITAL: [&str; 11] =
-    ["system", "registry", "memory compression", "secure system", "smss", "csrss", "wininit", "winlogon", "services", "lsass", "dwm"];
+const VITAL: [&str; 12] = [
+    "system", "registry", "memory compression", "secure system", "smss", "csrss", "wininit", "winlogon", "services", "lsass", "dwm", "svchost",
+];
 
 pub fn is_vital(row: &Row) -> bool {
     VITAL.contains(&row.name.to_lowercase().as_str())
 }
 
+/// Windows stops with a blue screen when one of these ends. Any program can be marked like that.
+fn has_critical(pids: &[u32]) -> bool {
+    pids.iter().any(|&pid| unsafe {
+        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        let mut critical = 0;
+        if !process.is_null() {
+            IsProcessCritical(process, &mut critical);
+            CloseHandle(process);
+        }
+        critical != 0
+    })
+}
+
 #[derive(Debug, PartialEq)]
 pub enum Ended {
     All,
+    Vital,
     NotAllowed,
     Failed,
 }
@@ -225,8 +240,8 @@ unsafe fn is_over(process: HANDLE) -> bool {
 }
 
 pub fn end(row: &Row) -> Ended {
-    if is_vital(row) {
-        return Ended::NotAllowed;
+    if is_vital(row) || has_critical(&row.pids) {
+        return Ended::Vital;
     }
     let mut result = Ended::All;
     for (&pid, &started) in row.pids.iter().zip(&row.started) {

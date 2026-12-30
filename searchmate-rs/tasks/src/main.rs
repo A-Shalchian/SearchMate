@@ -550,9 +550,11 @@ fn say(window: HWND, text: &str, buttons: u32) -> i32 {
 
 fn end_selected(window: HWND) {
     let Some(row) = selected() else { return };
-    if list::is_vital(&row) {
+    let is_vital = || {
         say(window, &format!("{} is a part of Windows. The computer would stop working without it.", row.name), MB_ICONINFORMATION);
-        return;
+    };
+    if list::is_vital(&row) {
+        return is_vital();
     }
     let parts = if row.pids.len() > 1 { format!(" and its {} parts", row.pids.len()) } else { String::new() };
     let question = format!("End {}{parts}? Work that is not saved in it is lost.", row.name);
@@ -561,6 +563,7 @@ fn end_selected(window: HWND) {
     }
     match list::end(&row) {
         Ended::All => {}
+        Ended::Vital => is_vital(),
         Ended::Failed => drop(say(window, &format!("Windows could not end {}.", row.name), MB_ICONWARNING)),
         Ended::NotAllowed => {
             let text = format!("Ending {} needs administrator rights. Open this window again with them?", row.name);
