@@ -278,6 +278,8 @@ struct Shared {
     index: RwLock<Arc<Index>>,
     outdated: AtomicBool,
     building: AtomicBool,
+    /// Tells the newest build to stop, when another one starts with other settings.
+    stop: Mutex<Arc<AtomicBool>>,
     built: Mutex<Option<Instant>>,
     /// For which folders and left out names, and the watchers.
     watches: Mutex<((Vec<PathBuf>, Vec<String>), Vec<TreeWatch>)>,
@@ -308,18 +310,27 @@ impl IndexHandle {
         Some((self.get().build_time * SHARE).saturating_sub(since))
     }
 
+    /// `on_done` is left out when a newer build takes over.
     pub fn build_in_background(&self, on_done: impl FnOnce(&Index) + Send + 'static) {
         let shared = self.0.clone();
         shared.building.store(true, Ordering::Relaxed);
+        let stop = Arc::new(AtomicBool::new(false));
+        std::mem::replace(&mut *shared.stop.lock().unwrap(), stop.clone()).store(true, Ordering::Relaxed);
         std::thread::spawn(move || {
             let config = config::load();
             let (roots, watched) = roots_from(&config);
             watch(&shared, &watched, &config.excludes);
             shared.outdated.store(false, Ordering::Relaxed);
-            let idx = Arc::new(Index::build_without(&roots, Filter::UserFiles, &config.excludes, &AtomicBool::new(false)));
-            *shared.index.write().unwrap() = idx.clone();
-            *shared.built.lock().unwrap() = Some(Instant::now());
-            shared.building.store(false, Ordering::Relaxed);
+            let idx = Arc::new(Index::build_without(&roots, Filter::UserFiles, &config.excludes, &stop));
+            {
+                let _newest = shared.stop.lock().unwrap();
+                if stop.load(Ordering::Relaxed) {
+                    return;
+                }
+                *shared.index.write().unwrap() = idx.clone();
+                *shared.built.lock().unwrap() = Some(Instant::now());
+                shared.building.store(false, Ordering::Relaxed);
+            }
             on_done(&idx);
         });
     }
