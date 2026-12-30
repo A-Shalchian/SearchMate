@@ -283,6 +283,8 @@ pub fn memory_sticks(table: &[u8]) -> Vec<Line> {
 #[derive(Default)]
 pub struct Computer {
     parts: Option<Parts>,
+    /// One bit for each letter that had a drive.
+    letters: u32,
     drives: Vec<(String, String)>,
     traffic: HashMap<u32, (u64, u64)>,
     taken: Option<Instant>,
@@ -335,8 +337,10 @@ impl Computer {
     }
 
     fn drives(&mut self) -> Vec<Line> {
-        if self.drives.is_empty() {
-            let there = unsafe { GetLogicalDrives() };
+        let there = unsafe { GetLogicalDrives() };
+        if self.letters != there {
+            self.letters = there;
+            self.drives.clear();
             for letter in (0..26u8).filter(|i| there >> i & 1 != 0).map(|i| (b'A' + i) as char) {
                 const FIXED: u32 = 3;
                 if unsafe { GetDriveTypeW(wide(&format!("{letter}:\\")).as_ptr()) } == FIXED {
@@ -349,7 +353,9 @@ impl Computer {
             let root = wide(&format!("{drive}\\"));
             let (mut free, mut total, mut system) = (0, 0, [0u16; 32]);
             unsafe {
-                GetDiskFreeSpaceExW(root.as_ptr(), &mut free, &mut total, null_mut());
+                if GetDiskFreeSpaceExW(root.as_ptr(), &mut free, &mut total, null_mut()) == 0 {
+                    continue;
+                }
                 GetVolumeInformationW(root.as_ptr(), null_mut(), 0, null_mut(), null_mut(), null_mut(), system.as_mut_ptr(), 32);
             }
             lines.push(line(drive, format!("{} free of {}, {}", size(free), size(total), text(&system))));
