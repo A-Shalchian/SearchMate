@@ -266,6 +266,7 @@ fn listen_for_keys() {
             tray.show_tooltip(&format!("SearchMate - {name}"));
         }
     });
+    system::note_working_keys(found.as_ref().map_or("", |(_, keys)| keys));
     KEYS.set(found.map(|(key, _)| key));
     let snap = CONFIG.with_borrow(|c| c.snap.then(|| c.snap_keys.clone()));
     SNAP_KEYS.set(snap.and_then(|keys| hotkey::register(&keys).ok()));

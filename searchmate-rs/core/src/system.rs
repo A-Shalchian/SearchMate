@@ -23,6 +23,8 @@ const ABILITIES: &str = "Software\\SearchMate\\Capabilities";
 const RUN: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 /// Where Windows keeps what was turned off in its own settings or in Task Manager. The first number is odd then.
 const TURNED_OFF: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run";
+const OWN: &str = "Software\\SearchMate";
+const KEYS: &str = "Keys";
 const NAME: &str = "SearchMate";
 const CLASSES: &str = "Software\\Classes";
 /// The command Windows runs for Win+E. New Windows 11 versions skip it, see `win_e`.
@@ -200,6 +202,15 @@ pub fn replaces_task_manager() -> bool {
     command.is_ok_and(|c| c.to_lowercase().contains(&TASKS.to_lowercase()))
 }
 
+/// Notes which keys open the search bar. It can be others than in the settings, when another app has those.
+pub fn note_working_keys(keys: &str) {
+    let _ = CURRENT_USER.create(OWN).and_then(|k| k.set_string(KEYS, keys));
+}
+
+pub fn working_keys() -> Option<String> {
+    CURRENT_USER.open(OWN).and_then(|k| k.get_string(KEYS)).ok()
+}
+
 /// Windows asks the user for permission first, so this waits for the answer.
 pub fn replace_task_manager(on: bool, owner: isize) -> io::Result<()> {
     if replaces_task_manager() == on {
@@ -210,7 +221,7 @@ pub fn replace_task_manager(on: bool, owner: isize) -> io::Result<()> {
         return Err(io::Error::other(MISSING));
     }
     if on {
-        text(CURRENT_USER.create("Software\\SearchMate").and_then(|k| k.set_string("Tasks", exe.to_string_lossy())))?;
+        text(CURRENT_USER.create(OWN).and_then(|k| k.set_string("Tasks", exe.to_string_lossy())))?;
     }
     crate::verbs::run_as_admin_and_wait(&exe, if on { "--replace-windows" } else { "--give-back-windows" }, owner)?;
     if replaces_task_manager() == on { Ok(()) } else { Err(io::Error::other("Windows did not allow the change.")) }

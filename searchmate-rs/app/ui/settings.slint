@@ -211,6 +211,8 @@ export component SettingsWindow inherits Window {
     in property <bool> replace-tasks;
     /// The first screen after installing: only what matters on the first day.
     in property <bool> welcome;
+    /// Empty when other apps have all of them.
+    in property <string> working-keys;
     property <bool> touched;
     in property <string> version;
     in property <string> update-text;
@@ -270,7 +272,7 @@ export component SettingsWindow inherits Window {
                     spacing: 4px;
                     padding-bottom: 4px;
                     Text { text: "Welcome to SearchMate"; color: Theme.ink(0.92); font-size: 22 * Theme.px; font-weight: 600; }
-                    Text { text: "Search is ready: press " + root.hotkey + " anywhere and type. Pick what else you want. You can change all of this later in the settings."; color: Theme.ink(0.69); wrap: word-wrap; }
+                    Text { text: (root.working-keys == "" ? "Other apps use the keys for search, so choose new ones below." : "Search is ready: press " + root.working-keys + " anywhere and type.") + " Pick what else you want. You can change all of this later in the settings."; color: Theme.ink(0.69); wrap: word-wrap; }
                 }
 
                 if root.welcome: Card {

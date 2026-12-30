@@ -220,7 +220,8 @@ fn refresh(ui: &SettingsWindow) {
     }
     let config = config.unwrap_or_default();
     let list = |all: Vec<String>| ModelRc::new(VecModel::from(all.into_iter().map(SharedString::from).collect::<Vec<_>>()));
-    let shown = |keys: &str| SharedString::from(keys.replace("Control", "Ctrl").replace("Super", "Win"));
+    let shown = |keys: &str| SharedString::from(keys.replace("Control", "Ctrl").replace("ctrl", "Ctrl").replace("shift", "Shift").replace("Super", "Win"));
+    ui.set_working_keys(shown(&system::working_keys().unwrap_or_else(|| config.hotkey.clone())));
     ui.set_hotkey(shown(&config.hotkey));
     ui.set_snap_keys(shown(&config.snap_keys));
     ui.set_folders(list(folders(&config).iter().map(|p| p.to_string_lossy().into_owned()).collect()));
@@ -297,6 +298,8 @@ fn change_hotkey(text: &str, held: [bool; 4], snap: bool) -> bool {
     note(if free { "" } else { TAKEN });
     if free {
         save(key, json!(name));
+        // The search bar takes the new keys a moment later.
+        slint::Timer::single_shot(std::time::Duration::from_secs(1), || with_window(refresh));
     }
     free
 }
