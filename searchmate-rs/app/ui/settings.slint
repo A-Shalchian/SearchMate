@@ -98,7 +98,8 @@ component ShortcutButton inherits Rectangle {
     in property <string> label;
     in property <string> shortcut;
     out property <bool> waiting: capture.has-focus;
-    callback keys(string, bool, bool, bool, bool);
+    /// Says whether these keys are taken from now on. An empty text stops asking.
+    callback keys(string, bool, bool, bool, bool) -> bool;
     width: 190px;
     height: 32px;
     border-radius: 5px;
@@ -113,10 +114,14 @@ component ShortcutButton inherits Rectangle {
     capture := FocusScope {
         focus-on-tab-navigation: false;
         key-pressed(e) => {
+            if (e.text == Key.Tab || e.text == Key.Backtab) {
+                return reject;
+            }
             if (e.text == Key.Escape) {
+                root.keys("", false, false, false, false);
                 self.clear-focus();
-            } else {
-                root.keys(e.text, e.modifiers.control, e.modifiers.shift, e.modifiers.alt, e.modifiers.meta);
+            } else if (root.keys(e.text, e.modifiers.control, e.modifiers.shift, e.modifiers.alt, e.modifiers.meta)) {
+                self.clear-focus();
             }
             accept
         }
@@ -134,7 +139,7 @@ component Tools inherits Card {
     in property <bool> tasks;
     in property <bool> replace-tasks;
     callback set-switch(string, bool);
-    callback keys(string, bool, bool, bool, bool);
+    callback keys(string, bool, bool, bool, bool) -> bool;
     title: "Tools";
     Line {
         label: "Main file explorer";
@@ -143,7 +148,7 @@ component Tools inherits Card {
     }
     Line {
         label: "Screenshots";
-        note: capture.waiting ? "Press the new keys now. Esc keeps the old ones." : root.snap-note != "" ? root.snap-note : "Copies a part of the screen or a window";
+        note: root.snap-note != "" ? root.snap-note : capture.waiting ? "Press the new keys now. Esc keeps the old ones." : "Copies a part of the screen or a window";
         HorizontalLayout {
             spacing: 14px;
             capture := ShortcutButton {
@@ -151,7 +156,7 @@ component Tools inherits Card {
                 width: root.snap ? 190px : 0px;
                 label: "Shortcut for screenshots";
                 shortcut: root.snap-keys;
-                keys(text, ctrl, shift, alt, win) => { root.keys(text, ctrl, shift, alt, win); }
+                keys(text, ctrl, shift, alt, win) => { return root.keys(text, ctrl, shift, alt, win); }
             }
             VerticalLayout {
                 alignment: center;
@@ -217,8 +222,8 @@ export component SettingsWindow inherits Window {
     callback set-switch(string, bool);
     callback set-choice(string, int);
     callback set-position(string);
-    callback keys(string, bool, bool, bool, bool);
-    callback snap-keys-pressed(string, bool, bool, bool, bool);
+    callback keys(string, bool, bool, bool, bool) -> bool;
+    callback snap-keys-pressed(string, bool, bool, bool, bool) -> bool;
     callback add-folder();
     callback remove-folder(int);
     callback add-skipped(string);
@@ -272,11 +277,11 @@ export component SettingsWindow inherits Window {
                     title: "Search";
                     Line {
                         label: "Shortcut";
-                        note: first-capture.waiting ? "Press the new keys now. Esc keeps the old ones." : root.hotkey-note;
+                        note: root.hotkey-note == "" && first-capture.waiting ? "Press the new keys now. Esc keeps the old ones." : root.hotkey-note;
                         first-capture := ShortcutButton {
                             label: "Shortcut";
                             shortcut: root.hotkey;
-                            keys(text, ctrl, shift, alt, win) => { root.keys(text, ctrl, shift, alt, win); }
+                            keys(text, ctrl, shift, alt, win) => { return root.keys(text, ctrl, shift, alt, win); }
                         }
                     }
                     Line {
@@ -296,18 +301,18 @@ export component SettingsWindow inherits Window {
                     tasks: root.tasks;
                     replace-tasks: root.replace-tasks;
                     set-switch(name, on) => { root.touched = true; root.set-switch(name, on); }
-                    keys(text, ctrl, shift, alt, win) => { root.snap-keys-pressed(text, ctrl, shift, alt, win); }
+                    keys(text, ctrl, shift, alt, win) => { return root.snap-keys-pressed(text, ctrl, shift, alt, win); }
                 }
 
                 if !root.welcome: Card {
                     title: "Search bar";
                     Line {
                         label: "Shortcut";
-                        note: capture.waiting ? "Press the new keys now. Esc keeps the old ones." : root.hotkey-note;
+                        note: root.hotkey-note == "" && capture.waiting ? "Press the new keys now. Esc keeps the old ones." : root.hotkey-note;
                         capture := ShortcutButton {
                             label: "Shortcut";
                             shortcut: root.hotkey;
-                            keys(text, ctrl, shift, alt, win) => { root.keys(text, ctrl, shift, alt, win); }
+                            keys(text, ctrl, shift, alt, win) => { return root.keys(text, ctrl, shift, alt, win); }
                         }
                     }
                     Line {

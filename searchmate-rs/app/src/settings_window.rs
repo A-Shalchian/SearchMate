@@ -274,22 +274,31 @@ fn hotkey_name(text: &str, [ctrl, shift, alt, win]: [bool; 4]) -> Result<Option<
 
 const TAKEN: &str = "Windows or another app uses these keys. Try others.";
 
-fn change_hotkey(text: &str, held: [bool; 4], snap: bool) {
+/// Says whether the keys can be used and are saved.
+fn change_hotkey(text: &str, held: [bool; 4], snap: bool) -> bool {
     let note = |text: &str| with_window(|ui| if snap { ui.set_snap_note(text.into()) } else { ui.set_hotkey_note(text.into()) });
     let name = match hotkey_name(text, held) {
         Ok(Some(name)) => name,
-        Ok(None) => return,
-        Err(why) => return note(why),
+        Ok(None) => {
+            if text.is_empty() {
+                note("");
+            }
+            return false;
+        }
+        Err(why) => {
+            note(why);
+            return false;
+        }
     };
     // Taken for a moment only, to see whether another app has these keys.
     let config = config::load();
     let (key, now) = if snap { (config::SNAP_KEYS, config.snap.then_some(config.snap_keys)) } else { ("hotkey", Some(config.hotkey)) };
     let free = now.is_some_and(|now| name.eq_ignore_ascii_case(&now)) || hotkey::register(&name).is_ok();
-    if !free {
-        return note(TAKEN);
+    note(if free { "" } else { TAKEN });
+    if free {
+        save(key, json!(name));
     }
-    note("");
-    save(key, json!(name));
+    free
 }
 
 fn update_clicked() {
