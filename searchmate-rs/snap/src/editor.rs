@@ -194,7 +194,11 @@ impl Editor {
                 _ => {}
             },
             Drag::Edge(from, a, on) => {
-                let (dx, dy) = (at.0 - from.0, at.1 - from.1);
+                let (mut dx, mut dy) = (at.0 - from.0, at.1 - from.1);
+                if on.iter().all(|&o| o) {
+                    dx = dx.clamp(-a.x, self.shot.w - a.w - a.x);
+                    dy = dy.clamp(-a.y, self.shot.h - a.h - a.y);
+                }
                 let shift = |on: bool, by: i32| if on { by } else { 0 };
                 let new = Area::between(
                     (a.x + shift(on[0], dx), a.y + shift(on[1], dy)),

@@ -99,6 +99,14 @@ fn an_edge_can_be_moved_and_never_leaves_the_screen() {
 }
 
 #[test]
+fn moving_the_picked_part_keeps_its_size() {
+    let mut e = editor();
+    drag(&mut e, (200, 200), (600, 500));
+    drag(&mut e, (400, 350), (990, 20));
+    assert_eq!(e.picked, Some(Area { x: 600, y: 0, w: 400, h: 300 }));
+}
+
+#[test]
 fn the_buttons_stay_on_the_screen() {
     for to in [(999, 699), (30, 30), (999, 40)] {
         let mut e = editor();
