@@ -3,7 +3,7 @@ resolver = "2"
 members = ["core", "app", "app-egui", "snap", "tasks"]
 
 [workspace.package]
-version = "1.5.1"
+version = "1.6.0"
 
 [profile.release]
 opt-level = 3
