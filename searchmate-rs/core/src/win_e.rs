@@ -24,6 +24,8 @@ const HOTKEY: i32 = 1;
 const SPACE: u32 = 0x20;
 const SPACE_HOTKEY: i32 = 3;
 const SPACE_NO_KEY: u16 = 0x98;
+/// On a Space that goes back to Windows because there was no file to show.
+const OURS: usize = 0x534D;
 /// Windows drops a listener that answers too late a few times, and does not say so. This is how often it is put back.
 const RENEW: u32 = 20_000;
 /// A space this soon after another key is part of a name that the user types to find a file.
@@ -162,7 +164,10 @@ fn run_messages() {
             // Every key in Windows waits for this thread, and asking Windows Explorer can take a while.
             (WM_HOTKEY, SPACE_HOTKEY) => drop(std::thread::spawn(|| {
                 crate::shell::init_thread();
-                handover::selected_in_front().map(|file| system::peek(&file))
+                match handover::selected_in_front() {
+                    Some(file) => drop(system::peek(&file)),
+                    None => press(SPACE as u16, OURS),
+                }
             })),
             _ => {}
         }
@@ -177,6 +182,7 @@ unsafe extern "system" fn key_pressed(code: i32, w: WPARAM, l: LPARAM) -> LRESUL
         let up = info.flags & LLKHF_UP != 0;
         let held = || down(LEFT_WIN) || down(RIGHT_WIN) || OTHERS.iter().any(|&k| down(k));
         let act = match info.vkCode {
+            _ if info.dwExtraInfo == OURS => Act::Pass,
             E if MAIN_ON.get() => HELD.with(|held| decide(held, E, up, down(LEFT_WIN) || down(RIGHT_WIN), OTHERS.iter().any(|&k| down(k)))),
             SPACE if SPACE_ON.get() => {
                 let typing = info.time.wrapping_sub(LAST_KEY.get()) < TYPING;
@@ -188,7 +194,7 @@ unsafe extern "system" fn key_pressed(code: i32, w: WPARAM, l: LPARAM) -> LRESUL
             LAST_KEY.set(info.time);
         }
         if act == Act::Open {
-            press_hotkey(if info.vkCode == SPACE { SPACE_NO_KEY } else { NO_KEY });
+            press(if info.vkCode == SPACE { SPACE_NO_KEY } else { NO_KEY }, 0);
         }
         if act != Act::Pass {
             return 1;
@@ -197,10 +203,10 @@ unsafe extern "system" fn key_pressed(code: i32, w: WPARAM, l: LPARAM) -> LRESUL
     unsafe { CallNextHookEx(null_mut(), code, w, l) }
 }
 
-fn press_hotkey(code: u16) {
+fn press(code: u16, mark: usize) {
     let key = |flags: KEYBD_EVENT_FLAGS| INPUT {
         r#type: INPUT_KEYBOARD,
-        Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: VIRTUAL_KEY(code), dwFlags: flags, ..Default::default() } },
+        Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: VIRTUAL_KEY(code), dwFlags: flags, dwExtraInfo: mark, ..Default::default() } },
     };
     unsafe { SendInput(&[key(KEYBD_EVENT_FLAGS(0)), key(KEYEVENTF_KEYUP)], size_of::<INPUT>() as i32) };
 }
