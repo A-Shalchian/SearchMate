@@ -21,6 +21,8 @@ const PDF_CLASS: &str = "SearchMate.Pdf";
 const REGISTERED: &str = "Software\\RegisteredApplications";
 const ABILITIES: &str = "Software\\SearchMate\\Capabilities";
 const RUN: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+/// Where Windows keeps what was turned off in its own settings or in Task Manager. The first number is odd then.
+const TURNED_OFF: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run";
 const NAME: &str = "SearchMate";
 const CLASSES: &str = "Software\\Classes";
 /// The command Windows runs for Win+E. New Windows 11 versions skip it, see `win_e`.
@@ -35,7 +37,8 @@ fn text(e: windows_registry::Result<()>) -> io::Result<()> {
 }
 
 pub fn starts_with_windows() -> bool {
-    CURRENT_USER.open(RUN).and_then(|k| k.get_string(NAME)).is_ok()
+    let turned_off = CURRENT_USER.open(TURNED_OFF).and_then(|k| k.get_value(NAME)).is_ok_and(|v| v.first().is_some_and(|n| n & 1 == 1));
+    !turned_off && CURRENT_USER.open(RUN).and_then(|k| k.get_string(NAME)).is_ok()
 }
 
 /// What the user picks here also stays when the main explorer is turned off.
@@ -50,6 +53,9 @@ fn set_startup(exe: &Path, on: bool) -> io::Result<()> {
     text((|| {
         let key = CURRENT_USER.create(RUN)?;
         if on {
+            if let Ok(turned_off) = CURRENT_USER.options().write().open(TURNED_OFF) {
+                let _ = turned_off.remove_value(NAME);
+            }
             key.set_string(NAME, format!("\"{}\" --hidden", exe.display()))
         } else if key.get_string(NAME).is_ok() {
             key.remove_value(NAME)
