@@ -70,6 +70,9 @@ pub fn run(welcome: bool) -> Result<(), slint::PlatformError> {
     #[cfg(feature = "shots")]
     crate::shots::follow(&ui, |_, _| {});
     let done = ui.run();
+    if welcome && PHOTOS_PICKED.get() {
+        ask_windows_for_photos();
+    }
     drop(start);
     done
 }
@@ -169,9 +172,7 @@ fn connect(ui: &SettingsWindow) {
     ui.on_clear_recent(|| save("recentSearches", json!([])));
     ui.on_update(update_clicked);
     ui.on_begin(|| {
-        if PHOTOS_PICKED.get() {
-            ask_windows_for_photos();
-        } else {
+        if !PHOTOS_PICKED.get() {
             let _ = system::open_search();
         }
         let _ = slint::quit_event_loop();
