@@ -383,9 +383,13 @@ impl App {
     /// Copies next to the original. Windows' own "- Copy" name is used.
     pub fn duplicate(&self) {
         let sources = self.pane().selected_paths();
-        if let Some(dest) = sources.first().and_then(|p| p.parent()).map(Path::to_path_buf) {
-            self.start(Job::Paste { sources, dest, mode: Mode::Copy });
+        let Some(dest) = sources.first().and_then(|p| p.parent()).map(Path::to_path_buf) else { return };
+        if sources.iter().all(|p| p.parent() == Some(&dest)) {
+            return self.start(Job::Paste { sources, dest, mode: Mode::Copy });
         }
+        // Search results can come from many folders.
+        let beside = |source: &PathBuf| fileops::plan(std::slice::from_ref(source), source.parent()?, Mode::Copy).pop();
+        self.start(Job::Fill { pairs: sources.iter().filter_map(beside).collect(), mode: Mode::Copy });
     }
 
     pub fn send_to_folder(&self, mode: Mode) {
