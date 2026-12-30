@@ -149,6 +149,12 @@ pub fn targets(desktop: Area) -> Vec<Area> {
             if IsWindowVisible(hwnd) == 0 || IsIconic(hwnd) != 0 || hidden != 0 || click_through {
                 return 1;
             }
+            // The desktop is one window over all screens. Without it a click there takes one screen.
+            let mut name = [0u16; 16];
+            let long = GetClassNameW(hwnd, name.as_mut_ptr(), name.len() as i32).max(0) as usize;
+            if ["Progman", "WorkerW"].contains(&&String::from_utf16_lossy(&name[..long])[..]) {
+                return 1;
+            }
             let mut r = RECT::default();
             if DwmGetWindowAttribute(hwnd, DWMWA_EXTENDED_FRAME_BOUNDS as u32, (&raw mut r).cast(), size_of::<RECT>() as u32) == 0 {
                 (*(found as *mut Vec<Area>)).push(Area::of(&r));
