@@ -36,7 +36,7 @@ component Choices inherits ListView {
         Rectangle {
             x: 0px;
             // The scrollbar lies on top of the list.
-            width: parent.width - 14px;
+            width: parent.width - 12px;
             border-radius: 6px;
             background: i == root.selected ? Theme.ink(0.11) : touch.has-hover ? Theme.ink(0.05) : transparent;
             touch := TouchArea { clicked => { root.run(i); } }
@@ -1188,7 +1188,7 @@ export component Explorer inherits Window {
                     }
                     HorizontalLayout {
                         vertical-stretch: 1;
-                        padding-left: 12px;
+                        padding-left: 16px;
                         padding-right: 4px;
                         Rectangle {
                             program-list := Choices {
