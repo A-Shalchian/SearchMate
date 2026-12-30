@@ -6,7 +6,29 @@ use slint::{ComponentHandle, Image, ModelRc, SharedString, Timer, VecModel};
 use std::io::Read;
 use std::os::windows::fs::MetadataExt;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
+
+/// Numbers for work of which only the last one matters, such as reading files while an arrow key is held.
+#[derive(Clone, Default)]
+pub struct Newest(Arc<(AtomicU64, Mutex<()>)>);
+
+impl Newest {
+    pub fn get(&self) -> u64 {
+        self.0.0.load(Relaxed)
+    }
+
+    pub fn next(&self) -> u64 {
+        self.0.0.fetch_add(1, Relaxed) + 1
+    }
+
+    /// Waits for the work before it. None when there is newer work by then.
+    pub fn turn(&self, id: u64) -> Option<MutexGuard<'_, ()>> {
+        let turn = self.0.1.lock().unwrap_or_else(|e| e.into_inner());
+        (self.get() == id).then_some(turn)
+    }
+}
 
 const TEXT_BYTES: u64 = 256 << 10;
 const MAX_PX: u32 = 1024;
@@ -55,7 +77,7 @@ impl App {
     pub fn toggle_preview(&self) {
         if self.ui.get_preview_open() {
             self.ui.set_preview_open(false);
-            self.preview_id.set(self.preview_id.get() + 1);
+            self.preview_id.next();
             self.clear_preview();
         } else if self.pane().selected().is_some() {
             self.ui.set_preview_open(true);
@@ -75,8 +97,7 @@ impl App {
     pub fn show_preview(&self) {
         let pane = self.pane();
         let Some(path) = pane.selected().and_then(|row| pane.rows.path(row)) else { return };
-        let id = self.preview_id.get() + 1;
-        self.preview_id.set(id);
+        let id = self.preview_id.next();
         *self.player.borrow_mut() = None;
         self.ui.set_preview_media(false);
         self.ui.set_preview_title(crate::tab::title(&path).into());
@@ -84,7 +105,9 @@ impl App {
             self.clear_preview();
             return self.ui.set_preview_info("Open the file to see it. Previews work only for files on this computer.".into());
         }
+        let newest = self.preview_id.clone();
         std::thread::spawn(move || {
+            let Some(_turn) = newest.turn(id) else { return };
             shell::init_thread();
             let info = describe(&path);
             let media = plays(&path);
@@ -127,7 +150,9 @@ impl App {
         let Some(path) = pane.selected().and_then(|row| pane.rows.path(row)) else { return };
         self.ui.set_preview_page(page);
         let id = self.preview_id.get();
+        let (newest, turn) = (self.preview_turn.clone(), self.preview_turn.next());
         std::thread::spawn(move || {
+            let Some(_turn) = newest.turn(turn) else { return };
             shell::init_thread();
             let image = Pdf::open(&path).ok().and_then(|pdf| pdf.page(page as u32, PAGE_PX));
             on_ui_thread(move |app| {

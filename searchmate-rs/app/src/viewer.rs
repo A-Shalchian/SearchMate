@@ -1,5 +1,5 @@
 use crate::look::{self, Look};
-use crate::preview::{self, Content};
+use crate::preview::{self, Content, Newest};
 use crate::smooth::Wheel;
 use crate::rows::Rows;
 use crate::{Theme, ViewerWindow, count, listing, rows};
@@ -31,7 +31,8 @@ pub struct Viewer {
     beside: RefCell<Vec<PathBuf>>,
     player: RefCell<Option<Player>>,
     /// Goes up with every file and every new size, so that late answers can be dropped.
-    id: Cell<u64>,
+    id: Newest,
+    page: Newest,
     turns: Cell<u8>,
     has: Cell<i32>,
     sharpen: Timer,
@@ -108,7 +109,8 @@ pub fn build() -> Result<Rc<Viewer>, slint::PlatformError> {
         path: RefCell::default(),
         beside: RefCell::default(),
         player: RefCell::default(),
-        id: Cell::new(0),
+        id: Newest::default(),
+        page: Newest::default(),
         turns: Cell::new(0),
         has: Cell::new(0),
         sharpen: Timer::default(),
@@ -144,8 +146,7 @@ impl Viewer {
     }
 
     fn next_id(&self) -> u64 {
-        self.id.set(self.id.get() + 1);
-        self.id.get()
+        self.id.next()
     }
 
     /// Sharpening the old picture would take the number of the new one, which then never comes.
@@ -199,7 +200,9 @@ impl Viewer {
             }
             return self.load(id, path, true);
         }
+        let newest = self.id.clone();
         std::thread::spawn(move || {
+            let Some(_turn) = newest.turn(id) else { return };
             shell::init_thread();
             if path.is_dir() {
                 let items = listing::read(&path, false).map(|mut items| {
@@ -218,7 +221,9 @@ impl Viewer {
         let scale = self.ui.window().scale_factor();
         let room = (self.ui.get_area_w() * scale, self.ui.get_area_h() * scale);
         let (turns, wanted) = (self.turns.get(), self.ui.get_wanted());
+        let newest = self.id.clone();
         std::thread::spawn(move || {
+            let Some(_turn) = newest.turn(id) else { return };
             shell::init_thread();
             let fit = |(w, h): (u32, u32)| {
                 if new { (w as f32 * (room.0 / w as f32).min(room.1 / h as f32).min(1.0)).round() as u32 } else { wanted as u32 }
@@ -391,7 +396,9 @@ impl Viewer {
         }
         self.ui.set_page(page);
         let (id, path) = (self.id.get(), self.path.borrow().clone());
+        let (newest, turn) = (self.page.clone(), self.page.next());
         std::thread::spawn(move || {
+            let Some(_turn) = newest.turn(turn) else { return };
             shell::init_thread();
             let image = Pdf::open(&path).ok().and_then(|pdf| pdf.page(page as u32, preview::PAGE_PX));
             on_ui_thread(move |v| {
