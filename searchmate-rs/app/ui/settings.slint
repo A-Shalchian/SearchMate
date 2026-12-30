@@ -19,8 +19,8 @@ component Line inherits HorizontalLayout {
     in property <string> note;
     in property <length> tallest: 32px;
     spacing: 14px;
-    min-height: tallest;
-    VerticalLayout {
+    min-height: max(tallest, words.preferred-height);
+    words := VerticalLayout {
         horizontal-stretch: 1;
         alignment: center;
         spacing: 2px;
