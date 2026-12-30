@@ -57,14 +57,7 @@ fn run() {
     let all = shot::desktop();
     let targets = shot::targets(all);
     let (Some(shot), Some(back)) = (shot::take(all), Canvas::new(all.w, all.h)) else { return };
-    let scale = unsafe {
-        let mut at = POINT::default();
-        GetCursorPos(&mut at);
-        let (mut x, mut y) = (96, 96);
-        GetDpiForMonitor(MonitorFromPoint(at, MONITOR_DEFAULTTONEAREST), MDT_EFFECTIVE_DPI, &mut x, &mut y);
-        x as f32 / 96.0
-    };
-    let Some(editor) = Editor::new(shot, targets, scale) else { return };
+    let Some(editor) = Editor::new(shot, targets, scale_at_mouse()) else { return };
     OPEN.set(Some(Open { editor, back }));
     unsafe {
         let class = wide(CLASS);
@@ -94,6 +87,15 @@ fn run() {
     }
 }
 
+fn scale_at_mouse() -> f32 {
+    let (mut at, mut x, mut y) = (POINT::default(), 96, 96);
+    unsafe {
+        GetCursorPos(&mut at);
+        GetDpiForMonitor(MonitorFromPoint(at, MONITOR_DEFAULTTONEAREST), MDT_EFFECTIVE_DPI, &mut x, &mut y);
+    }
+    x as f32 / 96.0
+}
+
 fn act(hwnd: HWND, then: Then) {
     let result = || OPEN.with_borrow(|o| o.as_ref().and_then(|o| o.editor.result()));
     match then {
@@ -102,6 +104,7 @@ fn act(hwnd: HWND, then: Then) {
             InvalidateRect(hwnd, null(), 0);
         },
         Then::Picked => {
+            OPEN.with_borrow_mut(|o| o.iter_mut().for_each(|o| o.editor.scale = scale_at_mouse()));
             if let Some(picture) = result() {
                 copy(hwnd, &picture);
             }

@@ -79,7 +79,7 @@ pub struct Editor {
     drag: Drag,
     mouse: (i32, i32),
     typing: bool,
-    scale: f32,
+    pub scale: f32,
     icons: &'static str,
 }
 
