@@ -289,9 +289,7 @@ impl Editor {
                 Shape::Box(a, c) => p.frame(a.moved(dx, dy), *c, line),
                 Shape::Arrow(from, to, c) => p.arrow(at(*from), at(*to), *c, line),
                 Shape::Pen(points, c) => p.line(&points.iter().map(|&q| at(q)).collect::<Vec<_>>(), *c, line),
-                Shape::Text(from, s, c) => {
-                    p.text(s, FONT, 20.0 * self.scale, at(*from), *c);
-                }
+                Shape::Text(from, s, c) => p.text(s, FONT, 20.0 * self.scale, at(*from), *c),
                 Shape::Blur(_) => {}
             }
         }
@@ -342,6 +340,7 @@ impl Editor {
         self.shot.copy(a, dc, a.x, a.y);
         self.shapes_on(dc, 0, 0, a);
         let p = Painter::on(dc);
+        self.paint_caret(&p);
         p.frame(a, ACCENT, 2.0 * self.scale);
         if self.picked.is_none() {
             let size = format!("{} x {}", a.w, a.h);
@@ -351,6 +350,19 @@ impl Editor {
         } else if matches!(self.drag, Drag::None) {
             self.paint_bar(&p, self.bar(a));
         }
+    }
+
+    /// Shows where the next letter goes.
+    fn paint_caret(&self, p: &Painter) {
+        let Some(Shape::Text((x, y), s, c)) = self.shapes.last().filter(|_| self.typing) else { return };
+        let size = 20.0 * self.scale;
+        let took = |s: &str| p.measure(s, FONT, size);
+        let ((mark, high), lines) = (took("|"), s.matches('\n').count());
+        // Spaces at the end count only when something comes after them.
+        let long = took(&format!("{}|", s.rsplit('\n').next().unwrap_or_default())).0 - mark;
+        let down = took(&format!("{}|", "\n".repeat(lines))).1 - high;
+        let (x, y) = (x + (size / 6.0 + long) as i32, y + down as i32);
+        p.fill(Area { x, y: y + self.px(3.0), w: self.px(2.0), h: high as i32 - self.px(6.0) }, *c);
     }
 
     fn paint_bar(&self, p: &Painter, bar: Area) {

@@ -29,6 +29,18 @@ pub fn has_font(name: &str) -> bool {
     }
 }
 
+fn with_font(name: &str, size: f32, with: impl FnOnce(*mut GpFont)) {
+    let (mut family, mut font) = (null_mut(), null_mut());
+    unsafe {
+        if GdipCreateFontFamilyFromName(wide(name).as_ptr(), null_mut(), &mut family) == 0 {
+            GdipCreateFont(family, size, 0, UnitPixel, &mut font);
+            with(font);
+            GdipDeleteFont(font);
+            GdipDeleteFontFamily(family);
+        }
+    }
+}
+
 /// Smooth lines and text on a device context.
 pub struct Painter(*mut GpGraphics);
 
@@ -120,25 +132,22 @@ impl Painter {
         }
     }
 
-    /// Draws text and says how large it is.
-    pub fn text(&self, s: &str, font: &str, size: f32, (x, y): (i32, i32), color: u32) -> (i32, i32) {
-        let (text, name) = (wide(s), wide(font));
+    pub fn text(&self, s: &str, font: &str, size: f32, (x, y): (i32, i32), color: u32) {
         let place = RectF { X: x as f32, Y: y as f32, Width: 0.0, Height: 0.0 };
-        let mut took = RectF::default();
-        unsafe {
-            let (mut family, mut font, mut brush) = (null_mut(), null_mut(), null_mut());
-            if GdipCreateFontFamilyFromName(name.as_ptr(), null_mut(), &mut family) != 0 {
-                return (0, 0);
-            }
-            GdipCreateFont(family, size, 0, UnitPixel, &mut font);
+        with_font(font, size, |font| unsafe {
+            let mut brush = null_mut();
             GdipCreateSolidFill(color, &mut brush);
-            GdipDrawString(self.0, text.as_ptr(), -1, font, &place, null(), brush.cast());
-            GdipMeasureString(self.0, text.as_ptr(), -1, font, &place, null(), &mut took, null_mut(), null_mut());
+            GdipDrawString(self.0, wide(s).as_ptr(), -1, font, &place, null(), brush.cast());
             GdipDeleteBrush(brush.cast());
-            GdipDeleteFont(font);
-            GdipDeleteFontFamily(family);
-        }
-        (took.Width.ceil() as i32, took.Height.ceil() as i32)
+        });
+    }
+
+    pub fn measure(&self, s: &str, font: &str, size: f32) -> (f32, f32) {
+        let mut took = RectF::default();
+        with_font(font, size, |font| unsafe {
+            GdipMeasureString(self.0, wide(s).as_ptr(), -1, font, &RectF::default(), null(), &mut took, null_mut(), null_mut());
+        });
+        (took.Width, took.Height)
     }
 }
 
