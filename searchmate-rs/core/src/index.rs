@@ -97,7 +97,7 @@ impl Index {
             let covered = roots
                 .iter()
                 .enumerate()
-                .any(|(j, other)| i != j && root.starts_with(other) && (root != other || j < i));
+                .any(|(j, other)| i != j && (root != other || j < i) && reaches(other, root, &excludes));
             if !covered {
                 index.walk(root, filter, excludes.clone(), cancel);
             }
@@ -158,7 +158,11 @@ impl Index {
             .skip_hidden(false)
             .follow_links(false)
             .sort(true)
-            .process_read_dir(move |_, _, _, children| {
+            .process_read_dir(move |depth, _, _, children| {
+                // The first call is about the root itself, which the user picked whatever its name is.
+                if depth.is_none() {
+                    return;
+                }
                 children.retain(|c| match c {
                     Ok(e) => {
                         let name = e.file_name.to_string_lossy();
@@ -269,6 +273,13 @@ fn keep(name: &str, is_dir: bool, filter: Filter) -> bool {
         (Filter::AllFiles, true) => !BULK_DIRS.contains(&name),
         (Filter::AllFiles, false) => true,
     }
+}
+
+/// Whether a search of `root` also finds what is in `folder`.
+fn reaches(root: &Path, folder: &Path, excludes: &[String]) -> bool {
+    let Ok(inside) = folder.strip_prefix(root) else { return false };
+    let names: Vec<_> = inside.iter().map(|n| n.to_string_lossy()).collect();
+    names.len() < MAX_DEPTH && names.iter().all(|n| keep(n, true, Filter::UserFiles) && !excludes.iter().any(|x| x == n))
 }
 
 type Told = Box<dyn Fn() + Send + Sync>;
@@ -386,6 +397,9 @@ mod tests {
         let paths: Vec<String> = user.entries.iter().map(|e| user.path(e)).collect();
         assert_eq!(paths, [sub.to_string_lossy(), sub.join("ReadMe.MD").to_string_lossy()]);
         assert_eq!(user.lower(&user.entries[1]), "readme.md");
+
+        let skipped = Index::build(&[root.clone(), sub.join("node_modules")]);
+        assert!(skipped.entries.iter().any(|e| skipped.name(e) == "hidden.js"), "a folder that the user added is searched");
 
         let all = Index::build_filtered(&[root.clone()], Filter::AllFiles, &AtomicBool::new(false));
         assert!(all.entries.iter().any(|e| all.name(e) == "tool.exe"));
