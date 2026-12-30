@@ -10,6 +10,8 @@ const MISSING: &str = "A part of SearchMate is missing. Install it again.";
 /// Starts the file explorer instead of the search bar.
 pub const EXPLORER_ARG: &str = "--explorer";
 pub const SETTINGS_ARG: &str = "--settings";
+/// The settings that matter on the first day.
+pub const WELCOME_ARG: &str = "--welcome";
 /// Shows one file in a window of its own.
 pub const VIEW_ARG: &str = "--view";
 /// The same, but a window that is already open for this shows the new file.
@@ -155,7 +157,22 @@ pub fn program() -> Option<PathBuf> {
 }
 
 pub fn open_settings() -> io::Result<()> {
-    let process = std::process::Command::new(std::env::current_exe()?).arg(SETTINGS_ARG).spawn()?.id();
+    open_window(SETTINGS_ARG)
+}
+
+pub fn open_welcome() -> io::Result<()> {
+    open_window(WELCOME_ARG)
+}
+
+fn open_window(arg: &str) -> io::Result<()> {
+    let process = std::process::Command::new(std::env::current_exe()?).arg(arg).spawn()?.id();
+    unsafe { AllowSetForegroundWindow(process) };
+    Ok(())
+}
+
+/// Opens the search bar of the copy that is already running, or starts one.
+pub fn open_search() -> io::Result<()> {
+    let process = std::process::Command::new(std::env::current_exe()?).spawn()?.id();
     unsafe { AllowSetForegroundWindow(process) };
     Ok(())
 }

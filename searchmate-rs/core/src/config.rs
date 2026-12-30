@@ -150,6 +150,11 @@ fn mistake(e: serde_json::Error) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, e)
 }
 
+/// Nobody changed a setting or finished the first screen yet.
+pub fn is_new() -> bool {
+    dir().is_some_and(|dir| dir.join("config.json").try_exists().is_ok_and(|exists| !exists))
+}
+
 /// Changes one setting and leaves the rest of the file alone.
 pub fn set(key: &str, value: Value) -> std::io::Result<()> {
     change(key, |_| Some(value))

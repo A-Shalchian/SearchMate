@@ -197,6 +197,9 @@ export component SettingsWindow inherits Window {
     in property <bool> space-preview;
     in property <bool> photos;
     in property <bool> tasks;
+    /// The first screen after installing: only what matters on the first day.
+    in property <bool> welcome;
+    property <bool> touched;
     in property <string> version;
     in property <string> update-text;
     in property <string> update-button: "Check for updates";
@@ -216,12 +219,13 @@ export component SettingsWindow inherits Window {
     callback clear-recent();
     callback update();
     callback leave();
+    callback begin();
 
-    title: "SearchMate settings";
+    title: root.welcome ? "Welcome to SearchMate" : "SearchMate settings";
     icon: @image-url("../../assets/icon.png");
     background: transparent;
     preferred-width: 640px;
-    preferred-height: 720px;
+    preferred-height: root.welcome ? 600px : 720px;
     min-width: 520px;
     min-height: 360px;
     default-font-size: 13 * Theme.px;
@@ -250,6 +254,31 @@ export component SettingsWindow inherits Window {
 
                 if root.problem != "": Text { accessible-live-region: assertive; text: root.problem; color: Theme.bad; wrap: word-wrap; }
 
+                if root.welcome: VerticalLayout {
+                    spacing: 4px;
+                    padding-bottom: 4px;
+                    Text { text: "Welcome to SearchMate"; color: Theme.ink(0.92); font-size: 22 * Theme.px; font-weight: 600; }
+                    Text { text: "Search is ready: press " + root.hotkey + " anywhere and type. Pick what else you want. You can change all of this later in the settings."; color: Theme.ink(0.69); wrap: word-wrap; }
+                }
+
+                if root.welcome: Card {
+                    title: "Search";
+                    Line {
+                        label: "Shortcut";
+                        note: first-capture.waiting ? "Press the new keys now. Esc keeps the old ones." : root.hotkey-note;
+                        first-capture := ShortcutButton {
+                            label: "Shortcut";
+                            shortcut: root.hotkey;
+                            keys(text, ctrl, shift, alt, win) => { root.keys(text, ctrl, shift, alt, win); }
+                        }
+                    }
+                    Line {
+                        label: "Start with Windows";
+                        note: "Needed for the shortcut to work right after you turn the computer on";
+                        Switch { label: "Start with Windows"; on: root.startup; toggled(on) => { root.touched = true; root.set-switch("startup", on); } }
+                    }
+                }
+
                 Tools {
                     main-explorer: root.main-explorer;
                     snap: root.snap;
@@ -258,11 +287,11 @@ export component SettingsWindow inherits Window {
                     photos: root.photos;
                     space-preview: root.space-preview;
                     tasks: root.tasks;
-                    set-switch(name, on) => { root.set-switch(name, on); }
+                    set-switch(name, on) => { root.touched = true; root.set-switch(name, on); }
                     keys(text, ctrl, shift, alt, win) => { root.snap-keys-pressed(text, ctrl, shift, alt, win); }
                 }
 
-                Card {
+                if !root.welcome: Card {
                     title: "Search bar";
                     Line {
                         label: "Shortcut";
@@ -320,7 +349,7 @@ export component SettingsWindow inherits Window {
                     }
                 }
 
-                Card {
+                if !root.welcome: Card {
                     title: "Folders to search";
                     for folder[i] in root.folders: Entry { text: folder; removed => { root.remove-folder(i); } }
                     HorizontalLayout {
@@ -338,7 +367,7 @@ export component SettingsWindow inherits Window {
                     }
                 }
 
-                Card {
+                if !root.welcome: Card {
                     title: "Look";
                     Line {
                         label: "Theme";
@@ -359,7 +388,7 @@ export component SettingsWindow inherits Window {
                     }
                 }
 
-                Card {
+                if !root.welcome: Card {
                     title: "Windows";
                     Line {
                         label: "Start with Windows";
@@ -371,6 +400,11 @@ export component SettingsWindow inherits Window {
                         note: root.update-text;
                         TextButton { by-keyboard: true; text: root.update-button; enabled: !root.update-busy; clicked => { root.update(); } }
                     }
+                }
+
+                if root.welcome: HorizontalLayout {
+                    alignment: end;
+                    TextButton { by-keyboard: true; primary: true; text: root.touched ? "Done" : "Skip"; clicked => { root.begin(); } }
                 }
             }
         }

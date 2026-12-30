@@ -1001,7 +1001,8 @@ fn main() -> Result<(), slint::PlatformError> {
             return Ok(());
         }
         [arg, rest @ ..] if arg == system::EXPLORER_ARG => return explorer(rest),
-        [arg] if arg == system::SETTINGS_ARG => return settings_window::run(),
+        [arg] if arg == system::SETTINGS_ARG => return settings_window::run(false),
+        [arg] if arg == system::WELCOME_ARG => return settings_window::run(true),
         [arg, path] if arg == system::VIEW_ARG || arg == system::PEEK_ARG => {
             let path = system::path_from_arg(path);
             if arg == system::VIEW_ARG && pdf::is_pdf(&path) {

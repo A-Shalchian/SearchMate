@@ -46,6 +46,8 @@ thread_local! {
     static KEYS: RefCell<Option<Hotkey>> = const { RefCell::new(None) };
     static SNAP_KEYS: RefCell<Option<Hotkey>> = const { RefCell::new(None) };
     static CONFIG: RefCell<Config> = RefCell::new(config::load());
+    /// Once is enough, also when the settings can't be saved.
+    static WELCOMED: Cell<bool> = const { Cell::new(false) };
     static LOOK: Cell<Option<Look>> = const { Cell::new(None) };
     static APPS: RefCell<Vec<AppEntry>> = const { RefCell::new(Vec::new()) };
     static APPS_READ: Cell<Option<Instant>> = const { Cell::new(None) };
@@ -173,6 +175,9 @@ fn to_item(h: &Hit) -> ResultItem {
 }
 
 fn show(ui: &SearchWindow) {
+    if !WELCOMED.replace(true) && config::is_new() && system::open_welcome().is_ok() {
+        return;
+    }
     idle::leave();
     ui.set_query(SharedString::new());
     ui.set_selected(-1);

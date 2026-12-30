@@ -12,10 +12,12 @@ use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 
+const WELCOMED: &str = "welcomed";
 const THEMES: [&str; 3] = ["system", "light", "dark"];
 
 thread_local! {
     static WINDOW: RefCell<Option<SettingsWindow>> = const { RefCell::new(None) };
+    static PHOTOS_PICKED: Cell<bool> = const { Cell::new(false) };
     static FOUND: RefCell<Option<Update>> = const { RefCell::new(None) };
 }
 
@@ -26,7 +28,7 @@ fn with_window(f: impl FnOnce(&SettingsWindow)) {
 }
 
 /// Runs in a program of its own, so its memory is free again when it closes.
-pub fn run() -> Result<(), slint::PlatformError> {
+pub fn run(welcome: bool) -> Result<(), slint::PlatformError> {
     let raise = |_| {
         let _ = slint::invoke_from_event_loop(|| {
             with_window(|ui| {
@@ -41,6 +43,11 @@ pub fn run() -> Result<(), slint::PlatformError> {
     crate::pick_renderer()?;
     let ui = SettingsWindow::new()?;
     WINDOW.set(Some(ui.clone_strong()));
+    ui.set_welcome(welcome);
+    if welcome {
+        // From now on there is a settings file, so this window does not come up by itself again.
+        let _ = config::note(WELCOMED, true.into());
+    }
     connect(&ui);
     refresh(&ui);
     let _watch = look::on_change(|| with_window(refresh));
@@ -91,8 +98,9 @@ fn connect(ui: &SettingsWindow) {
         "photos" => {
             let done = system::program().map(|exe| system::offer_for_photos(&exe, on));
             say(done.unwrap_or_else(|| Err(std::io::Error::other("A part of SearchMate is missing. Install it again."))));
-            if on {
-                actions::open("ms-settings:defaultapps?registeredAppUser=SearchMate");
+            PHOTOS_PICKED.set(on);
+            if on && !is_welcome() {
+                ask_windows_for_photos();
             }
         }
         key => save(key, json!(on)),
@@ -152,7 +160,23 @@ fn connect(ui: &SettingsWindow) {
     });
     ui.on_clear_recent(|| save("recentSearches", json!([])));
     ui.on_update(update_clicked);
+    ui.on_begin(|| {
+        if PHOTOS_PICKED.get() {
+            ask_windows_for_photos();
+        } else {
+            let _ = system::open_search();
+        }
+        let _ = slint::quit_event_loop();
+    });
     ui.on_leave(|| drop(slint::quit_event_loop()));
+}
+
+fn is_welcome() -> bool {
+    WINDOW.with_borrow(|w| w.as_ref().is_some_and(SettingsWindow::get_welcome))
+}
+
+fn ask_windows_for_photos() {
+    actions::open("ms-settings:defaultapps?registeredAppUser=SearchMate");
 }
 
 /// The text of a row. The list in the file can be another one by now, so its place there means nothing.
