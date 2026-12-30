@@ -116,6 +116,15 @@ fn takes_the_busiest_graphics_engine() {
 }
 
 #[test]
+fn letters_go_to_the_next_program_with_them() {
+    let rows = ["Chrome", "Paint", "code", "Zoom"].map(|name| Row { name: name.into(), ..Row::default() });
+    assert_eq!(starting_with(&rows, "c", 0), Some(0));
+    assert_eq!(starting_with(&rows, "C", 1), Some(2));
+    assert_eq!(starting_with(&rows, "c", 3), Some(0));
+    assert_eq!((starting_with(&rows, "x", 0), starting_with(&[], "c", 5)), (None, None));
+}
+
+#[test]
 fn windows_gets_back_what_it_started_before() {
     use crate::takeover::*;
     use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, RegDeleteTreeW};

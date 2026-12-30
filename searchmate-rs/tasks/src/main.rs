@@ -679,6 +679,13 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
                 if about.idFrom == LIST as usize {
                     match about.code {
                         LVN_GETDISPINFOW => answer(&mut *(l as *mut NMLVDISPINFOW)),
+                        LVN_ODFINDITEMW => {
+                            let search = &*(l as *const NMLVFINDITEMW);
+                            let letters = program::text_at(search.lvfi.psz);
+                            let from = search.iStart.max(0) as usize;
+                            let found = STATE.with_borrow(|s| list::starting_with(&s.as_ref()?.rows, &letters, from));
+                            return found.map_or(-1, |i| i as LRESULT);
+                        }
                         LVN_COLUMNCLICK => sort_by((*(l as *const NMLISTVIEW)).iSubItem),
                         NM_RCLICK => menu(hwnd),
                         NM_CLICK | LVN_KEYDOWN => drop(PostMessageW(hwnd, CHOSEN, 0, 0)),

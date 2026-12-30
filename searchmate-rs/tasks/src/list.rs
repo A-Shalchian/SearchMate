@@ -189,6 +189,13 @@ pub fn group(all: &[(Raw, f32)], find: &str) -> Vec<Row> {
     rows
 }
 
+/// The next row that starts with these letters, going around at the end.
+pub fn starting_with(rows: &[Row], letters: &str, from: usize) -> Option<usize> {
+    let letters = letters.to_lowercase();
+    let places = (from..rows.len()).chain(0..from.min(rows.len()));
+    places.into_iter().find(|&i| rows[i].name.to_lowercase().starts_with(&letters))
+}
+
 pub fn sort(rows: &mut [Row], by: Sort, backwards: bool) {
     rows.sort_by(|a, b| {
         let names = || a.name.to_lowercase().cmp(&b.name.to_lowercase());
