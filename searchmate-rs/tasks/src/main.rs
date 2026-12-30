@@ -13,9 +13,11 @@ use program::{About, Line};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::ptr::{null, null_mut};
+use std::sync::mpsc::{Sender, channel};
 use windows_sys::Win32::Foundation::*;
 use windows_sys::Win32::Graphics::Dwm::{DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute};
 use windows_sys::Win32::Graphics::Gdi::*;
+use windows_sys::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
 use windows_sys::Win32::System::DataExchange::*;
 use windows_sys::Win32::System::LibraryLoader::*;
 use windows_sys::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock};
@@ -41,6 +43,10 @@ const RIGHT_AND_MIDDLE: u32 = 0x202;
 const CHOSEN: u32 = WM_APP;
 /// Another start of this program asks the open window to come forward. The answer is 1.
 const COME: u32 = WM_APP + 1;
+/// A picture is ready: `w` is its number, `l` a `String` in a box with the name of the program.
+const PICTURE: u32 = WM_APP + 2;
+/// `l` is an `About` in a box.
+const KNOWN: u32 = WM_APP + 3;
 /// Opens a second window, while the first one is still closing.
 const AGAIN: &str = "--again";
 const BACK: [u32; 2] = [0x00ffffff, 0x001e1c1c];
@@ -68,6 +74,9 @@ struct State {
     sort: Sort,
     backwards: bool,
     icons: HashMap<String, i32>,
+    /// What programs have before their own picture is there.
+    plain: i32,
+    pictures: Sender<(String, Vec<u32>)>,
     about: Option<About>,
     parts: Computer,
     /// The lines of the panel, with long ones cut to its width.
@@ -260,6 +269,8 @@ fn create(window: HWND) {
             sort: Sort::Memory,
             backwards: false,
             icons: HashMap::new(),
+            plain: info.iIcon,
+            pictures: draw_pictures(window as isize),
             about: None,
             parts: Computer::default(),
             lines: Vec::new(),
@@ -426,7 +437,12 @@ fn show_facts() {
                 (Some(row), Some(main)) => {
                     let about = match s.about.take() {
                         Some(about) if about.process == (main.pid, main.started) => about,
-                        _ => About::read(row, main, &s.last),
+                        _ => {
+                            let (window, row, main, all) = (s.window as isize, row.clone(), main.clone(), s.last.clone());
+                            let waiting = About::waiting(&row, &main);
+                            std::thread::spawn(move || tell(window, KNOWN, 0, About::read(&row, &main, &all)));
+                            waiting
+                        }
                     };
                     let lines = about.lines(row, main, &s.last, &live.gpu_memory_of);
                     s.about = Some(about);
@@ -560,18 +576,49 @@ fn answer(info: &mut NMLVDISPINFOW) {
             info.item.pszText = s.text.as_mut_ptr();
         }
         if info.item.mask & LVIF_IMAGE != 0 {
-            let pids = row.pids.clone();
-            info.item.iImage = *s.icons.entry(row.name.clone()).or_insert_with(|| icon(&pids));
+            info.item.iImage = *s.icons.entry(row.name.clone()).or_insert_with(|| {
+                let _ = s.pictures.send((row.name.clone(), row.pids.clone()));
+                s.plain
+            });
         }
     });
 }
 
-fn icon(pids: &[u32]) -> i32 {
-    let path = pids.iter().find_map(|&p| list::path_of(p));
-    let flags = SHGFI_SYSICONINDEX | SHGFI_SMALLICON | if path.is_none() { SHGFI_USEFILEATTRIBUTES } else { 0 };
+/// Reads the pictures on a thread of its own, because a program can be on a network drive that does not answer.
+fn draw_pictures(window: isize) -> Sender<(String, Vec<u32>)> {
+    let (send, asked) = channel::<(String, Vec<u32>)>();
+    std::thread::spawn(move || {
+        unsafe { CoInitializeEx(null(), COINIT_APARTMENTTHREADED as u32) };
+        for (name, pids) in asked {
+            if let Some(icon) = icon(&pids) {
+                tell(window, PICTURE, icon as usize, name);
+            }
+        }
+    });
+    send
+}
+
+fn icon(pids: &[u32]) -> Option<i32> {
+    let path = pids.iter().find_map(|&p| list::path_of(p))?;
     let mut info = SHFILEINFOW::default();
-    unsafe { SHGetFileInfoW(wide(path.as_deref().unwrap_or(".exe")).as_ptr(), 0x80, &mut info, size_of::<SHFILEINFOW>() as u32, flags) };
-    info.iIcon
+    let found = unsafe { SHGetFileInfoW(wide(&path).as_ptr(), 0, &mut info, size_of::<SHFILEINFOW>() as u32, SHGFI_SYSICONINDEX | SHGFI_SMALLICON) };
+    (found != 0).then_some(info.iIcon)
+}
+
+/// Sends something from another thread. `taken` gets it out again.
+fn tell<T>(window: isize, message: u32, w: usize, what: T) {
+    let what = Box::into_raw(Box::new(what));
+    unsafe {
+        if PostMessageW(window as HWND, message, w, what as LPARAM) == 0 {
+            drop(Box::from_raw(what));
+        }
+    }
+}
+
+/// # Safety
+/// `l` came from `tell` with the same type.
+unsafe fn taken<T>(l: LPARAM) -> T {
+    unsafe { *Box::from_raw(l as *mut T) }
 }
 
 fn say(window: HWND, text: &str, buttons: u32) -> i32 {
@@ -707,6 +754,26 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
                 }
             }
             CHOSEN => show_facts(),
+            PICTURE => {
+                let name: String = taken(l);
+                let list = STATE.with_borrow_mut(|s| {
+                    let s = s.as_mut()?;
+                    s.icons.insert(name, w as i32);
+                    Some(s.list)
+                });
+                if let Some(list) = list {
+                    InvalidateRect(list, null(), 0);
+                }
+            }
+            KNOWN => {
+                let about: About = taken(l);
+                STATE.with_borrow_mut(|s| {
+                    if let Some(now) = s.as_mut().and_then(|s| s.about.as_mut()).filter(|now| now.process == about.process) {
+                        *now = about;
+                    }
+                });
+                show_facts();
+            }
             COME => {
                 if IsIconic(hwnd) != 0 {
                     ShowWindow(hwnd, SW_RESTORE);

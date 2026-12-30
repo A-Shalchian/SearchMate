@@ -39,6 +39,11 @@ pub fn main_process<'a>(row: &Row, all: &'a [(Raw, f32)]) -> Option<&'a Raw> {
 }
 
 impl About {
+    /// What to show until `read` is done. That can take long when the file is on a network drive.
+    pub fn waiting(row: &Row, main: &Raw) -> About {
+        About { process: (main.pid, main.started), title: row.name.clone(), ..About::default() }
+    }
+
     pub fn read(row: &Row, main: &Raw, all: &[(Raw, f32)]) -> About {
         let path = list::path_of(main.pid);
         let mut about = About { process: (main.pid, main.started), title: row.name.clone(), ..About::default() };
