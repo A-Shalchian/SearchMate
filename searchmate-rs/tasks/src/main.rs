@@ -47,6 +47,8 @@ const FIELD: [u32; 2] = [0x00f3f3f3, 0x002c2a2a];
 
 struct State {
     window: HWND,
+    /// What had the keyboard before another window came to the front.
+    focused: HWND,
     find: HWND,
     list: HWND,
     end: HWND,
@@ -216,6 +218,7 @@ fn create(window: HWND) {
         SetWindowSubclass(list, Some(list_proc), 1, 0);
         STATE.set(Some(State {
             window,
+            focused: find,
             find,
             list,
             end,
@@ -376,10 +379,13 @@ fn refresh(sample: bool) {
 /// Fills the panel with what is known about the selected program, or else about the computer.
 fn show_facts() {
     let row = selected();
-    let Some((facts, computer, end, font)) = STATE.with_borrow(|s| s.as_ref().map(|s| (s.facts, s.computer, s.end, s.font))) else { return };
+    let Some((facts, computer, end, font, list)) = STATE.with_borrow(|s| s.as_ref().map(|s| (s.facts, s.computer, s.end, s.font, s.list))) else { return };
     unsafe {
         for button in [computer, end] {
             if IsWindowEnabled(button) != row.is_some() as i32 {
+                if GetFocus() == button {
+                    SetFocus(list);
+                }
                 EnableWindow(button, row.is_some() as i32);
             }
         }
@@ -646,6 +652,17 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
                 computer::WATCHED.store(seen, std::sync::atomic::Ordering::SeqCst);
                 if seen {
                     refresh(true);
+                }
+            }
+            WM_ACTIVATE if w & 0xffff == WA_INACTIVE as usize => {
+                let focused = GetFocus();
+                if IsChild(hwnd, focused) != 0 {
+                    STATE.with_borrow_mut(|s| s.as_mut().map(|s| s.focused = focused));
+                }
+            }
+            WM_SETFOCUS => {
+                if let Some((focused, list)) = STATE.with_borrow(|s| s.as_ref().map(|s| (s.focused, s.list))) {
+                    SetFocus(if IsWindowEnabled(focused) != 0 { focused } else { list });
                 }
             }
             WM_SETTINGCHANGE => {
