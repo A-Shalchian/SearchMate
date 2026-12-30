@@ -34,7 +34,7 @@ const WINDOWS: [&str; 3] = ["CabinetWClass", "Progman", "WorkerW"];
 
 thread_local! {
     static HELD: Cell<bool> = const { Cell::new(false) };
-    static SPACE_HELD: Cell<bool> = const { Cell::new(false) };
+    static SPACE_HELD: Cell<Option<bool>> = const { Cell::new(None) };
     static MAIN_ON: Cell<bool> = const { Cell::new(false) };
     static SPACE_ON: Cell<bool> = const { Cell::new(false) };
     static LAST_KEY: Cell<u32> = const { Cell::new(0) };
@@ -66,16 +66,15 @@ fn decide(held: &Cell<bool>, key: u32, up: bool, win: bool, others: bool) -> Act
     }
 }
 
-fn decide_space(held: &Cell<bool>, up: bool, on_a_file_list: impl Fn() -> bool) -> Act {
-    match (up, held.get()) {
-        (true, true) => {
-            held.set(false);
-            Act::Swallow
-        }
-        (false, true) => Act::Swallow,
-        (false, false) if on_a_file_list() => {
-            held.set(true);
-            Act::Open
+/// `held` is what happened when Space went down, until it comes up. Holding it can close the preview, and then a list is in front again.
+fn decide_space(held: &Cell<Option<bool>>, up: bool, on_a_file_list: impl Fn() -> bool) -> Act {
+    let ours = if up { held.take() } else { held.get() };
+    match ours {
+        Some(true) => Act::Swallow,
+        None if !up => {
+            let ours = on_a_file_list();
+            held.set(Some(ours));
+            if ours { Act::Open } else { Act::Pass }
         }
         _ => Act::Pass,
     }
@@ -212,8 +211,9 @@ mod tests {
 
     #[test]
     fn space_is_taken_only_on_a_file_list() {
-        let held = Cell::new(false);
+        let held = Cell::new(None);
         assert_eq!(decide_space(&held, false, || false), Act::Pass, "typing a space");
+        assert_eq!(decide_space(&held, false, || true), Act::Pass, "the window closed while it is held");
         assert_eq!(decide_space(&held, true, || true), Act::Pass);
         assert_eq!(decide_space(&held, false, || true), Act::Open);
         assert_eq!(decide_space(&held, false, || true), Act::Swallow, "holding it opens one window");

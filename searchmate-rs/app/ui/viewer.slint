@@ -142,6 +142,7 @@ export component ViewerWindow inherits Window {
 
     keys := FocusScope {
         key-pressed(e) => {
+            if (e.repeat && e.text == " ") { return accept; }
             if (e.text == Key.Escape || e.text == " ") { root.command("close"); return accept; }
             if (e.text == Key.Backspace) { root.command("back"); return accept; }
             if (root.folder && root.rows.length > 0) {
