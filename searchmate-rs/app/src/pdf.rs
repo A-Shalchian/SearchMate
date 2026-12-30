@@ -158,7 +158,7 @@ pub fn run(path: PathBuf) -> Result<(), slint::PlatformError> {
         match event {
             WindowEvent::DroppedFile(file) if is_pdf(file) => {
                 let file = file.clone();
-                on_ui_thread(move |r| if r.has_changes() { system::open_view(&file) } else { r.open(file, String::new()) });
+                on_ui_thread(move |r| if r.has_changes() || r.is_busy() { system::open_view(&file) } else { r.open(file, String::new()) });
             }
             WindowEvent::ScaleFactorChanged { .. } => on_ui_thread(|r| r.show_view()),
             _ => {}
