@@ -255,11 +255,17 @@ export component PreviewBody inherits VerticalLayout {
             image-fit: contain;
         }
         TouchArea {
+            property <length> turned;
             enabled: root.pages > 1 || root.media;
             visible: self.enabled;
             clicked => { if (root.media) { root.command("play"); } }
             scroll-event(e) => {
-                if (root.pages > 1 && e.delta-y != 0px) { root.command(e.delta-y < 0px ? "next-page" : "previous-page"); }
+                // One step of the wheel comes as many small ones.
+                self.turned = self.turned * (e.delta-y / 1px) < 0px ? e.delta-y : self.turned + e.delta-y;
+                if (root.pages > 1 && (abs(self.turned) >= 95px || abs(e.delta-y) >= 60px)) {
+                    root.command(self.turned < 0px ? "next-page" : "previous-page");
+                    self.turned = 0px;
+                }
                 accept
             }
         }
