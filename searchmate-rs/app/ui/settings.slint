@@ -283,7 +283,7 @@ export component SettingsWindow inherits Window {
                         first-capture := ShortcutButton {
                             label: "Shortcut";
                             shortcut: root.hotkey;
-                            keys(text, ctrl, shift, alt, win) => { return root.keys(text, ctrl, shift, alt, win); }
+                            keys(text, ctrl, shift, alt, win) => { root.touched = true; return root.keys(text, ctrl, shift, alt, win); }
                         }
                     }
                     Line {
@@ -303,7 +303,7 @@ export component SettingsWindow inherits Window {
                     tasks: root.tasks;
                     replace-tasks: root.replace-tasks;
                     set-switch(name, on) => { root.touched = true; root.set-switch(name, on); }
-                    keys(text, ctrl, shift, alt, win) => { return root.snap-keys-pressed(text, ctrl, shift, alt, win); }
+                    keys(text, ctrl, shift, alt, win) => { root.touched = true; return root.snap-keys-pressed(text, ctrl, shift, alt, win); }
                 }
 
                 if !root.welcome: Card {
