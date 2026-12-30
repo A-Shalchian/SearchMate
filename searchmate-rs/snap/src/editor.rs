@@ -1,4 +1,4 @@
-use crate::draw::Painter;
+use crate::draw::{self, Painter};
 use crate::shot::{Area, Canvas};
 use windows_sys::Win32::Graphics::Gdi::HDC;
 
@@ -6,7 +6,8 @@ const ACCENT: u32 = 0xff30a46c;
 const BAR: u32 = 0xf5202124;
 const INK: u32 = 0xfff2f2f2;
 const COLORS: [u32; 5] = [0xffe5484d, 0xffffc53d, 0xff30a46c, 0xff3b82f6, 0xffffffff];
-const ICONS: &str = "Segoe Fluent Icons";
+/// The second one is for Windows 10, with the same pictures at the same numbers.
+const ICONS: [&str; 2] = ["Segoe Fluent Icons", "Segoe MDL2 Assets"];
 const FONT: &str = "Segoe UI";
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -79,6 +80,7 @@ pub struct Editor {
     mouse: (i32, i32),
     typing: bool,
     scale: f32,
+    icons: &'static str,
 }
 
 impl Editor {
@@ -96,6 +98,7 @@ impl Editor {
             mouse: (-1, -1),
             typing: false,
             scale,
+            icons: ICONS.into_iter().find(|f| draw::has_font(f)).unwrap_or(FONT),
         })
     }
 
@@ -360,7 +363,7 @@ impl Editor {
                 let d = self.px(16.0);
                 p.round(Area { x: b.x + (b.w - d) / 2, y: b.y + (b.h - d) / 2, w: d, h: d }, d / 2 - 1, COLORS[self.color]);
             } else {
-                p.text(icon, ICONS, 16.0 * self.scale, (b.x + self.px(7.0), b.y + self.px(10.0)), INK);
+                p.text(icon, self.icons, 16.0 * self.scale, (b.x + self.px(7.0), b.y + self.px(10.0)), INK);
             }
             if hot {
                 let w = self.px(7.5 * name.len() as f32 + 14.0);

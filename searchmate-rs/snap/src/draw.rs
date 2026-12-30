@@ -18,6 +18,17 @@ pub fn start() -> bool {
     unsafe { GdiplusStartup(&mut token, &input, null_mut()) == 0 }
 }
 
+pub fn has_font(name: &str) -> bool {
+    let mut family = null_mut();
+    unsafe {
+        let found = GdipCreateFontFamilyFromName(wide(name).as_ptr(), null_mut(), &mut family) == 0;
+        if found {
+            GdipDeleteFontFamily(family);
+        }
+        found
+    }
+}
+
 /// Smooth lines and text on a device context.
 pub struct Painter(*mut GpGraphics);
 
