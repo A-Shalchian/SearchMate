@@ -565,6 +565,9 @@ fn end_selected(window: HWND) {
         Ended::All => {}
         Ended::Vital => is_vital(),
         Ended::Failed => drop(say(window, &format!("Windows could not end {}.", row.name), MB_ICONWARNING)),
+        Ended::NotAllowed if unsafe { IsUserAnAdmin() } != 0 => {
+            say(window, &format!("Windows protects {}, so it can't be ended here.", row.name), MB_ICONINFORMATION);
+        }
         Ended::NotAllowed => {
             let text = format!("Ending {} needs administrator rights. Open this window again with them?", row.name);
             if say(window, &text, MB_YESNO | MB_ICONINFORMATION) == IDYES && restart_as_admin() {
