@@ -166,7 +166,7 @@ impl Index {
                 children.retain(|c| match c {
                     Ok(e) => {
                         let name = e.file_name.to_string_lossy();
-                        keep(&name, e.file_type.is_dir(), filter) && !excludes.iter().any(|x| *x == name)
+                        keep(&name, e.file_type.is_dir(), filter) && !is_left_out(&name, &excludes)
                     }
                     Err(_) => false,
                 });
@@ -275,11 +275,16 @@ fn keep(name: &str, is_dir: bool, filter: Filter) -> bool {
     }
 }
 
+/// Windows sees no difference between small and capital letters in names.
+fn is_left_out(name: &str, excludes: &[String]) -> bool {
+    excludes.iter().any(|x| x.chars().flat_map(char::to_lowercase).eq(name.chars().flat_map(char::to_lowercase)))
+}
+
 /// Whether a search of `root` also finds what is in `folder`.
 fn reaches(root: &Path, folder: &Path, excludes: &[String]) -> bool {
     let Ok(inside) = folder.strip_prefix(root) else { return false };
     let names: Vec<_> = inside.iter().map(|n| n.to_string_lossy()).collect();
-    names.len() < MAX_DEPTH && names.iter().all(|n| keep(n, true, Filter::UserFiles) && !excludes.iter().any(|x| x == n))
+    names.len() < MAX_DEPTH && names.iter().all(|n| keep(n, true, Filter::UserFiles) && !is_left_out(n, excludes))
 }
 
 type Told = Box<dyn Fn() + Send + Sync>;
@@ -377,7 +382,7 @@ fn is_indexed(root: &Path, path: &Path, excludes: &[String]) -> bool {
     folders.iter().all(|n| keep(n, true, Filter::UserFiles))
         && keep(last, false, Filter::UserFiles)
         && !SKIP_DIRS.contains(&last.as_ref())
-        && !names.iter().any(|n| excludes.iter().any(|x| x == n))
+        && !names.iter().any(|n| is_left_out(n, excludes))
 }
 
 #[cfg(test)]
@@ -405,7 +410,7 @@ mod tests {
         assert!(all.entries.iter().any(|e| all.name(e) == "tool.exe"));
         assert!(!all.entries.iter().any(|e| all.name(e) == "hidden.js"));
         assert!(is_indexed(&root, &sub.join("ReadMe.MD"), &[]));
-        assert!(!is_indexed(&root, &sub.join("ReadMe.MD"), &["Sub Folder".into()]));
+        assert!(!is_indexed(&root, &sub.join("ReadMe.MD"), &["sub folder".into()]));
         assert!(!is_indexed(&root, &sub.join("tool.exe"), &[]));
         assert!(!is_indexed(&root, &sub.join("node_modules").join("a.js"), &[]));
         std::fs::remove_dir_all(root).unwrap();
