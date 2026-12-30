@@ -39,6 +39,8 @@ const EVERY_MS: u32 = 1000;
 const RIGHT_AND_MIDDLE: u32 = 0x202;
 /// Another program was chosen. The list tells it before it has changed the choice itself, so the panel follows a moment later.
 const CHOSEN: u32 = WM_APP;
+/// Another start of this program asks the open window to come forward. The answer is 1.
+const COME: u32 = WM_APP + 1;
 /// Opens a second window, while the first one is still closing.
 const AGAIN: &str = "--again";
 const BACK: [u32; 2] = [0x00ffffff, 0x001e1c1c];
@@ -113,9 +115,7 @@ fn main() {
     unsafe {
         let class = wide("SearchMateTasks");
         let open = FindWindowW(class.as_ptr(), null());
-        if !open.is_null() && arg.as_deref() != Some(AGAIN) {
-            ShowWindow(open, SW_RESTORE);
-            SetForegroundWindow(open);
+        if !open.is_null() && arg.as_deref() != Some(AGAIN) && came_forward(open) {
             return;
         }
         allow_dark();
@@ -146,6 +146,7 @@ fn main() {
         GetMonitorInfoW(MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST), &mut screen);
         let [x, y, wide, tall] = fit([now.left, now.top, px(1020), px(660)], screen.rcWork);
         SetWindowPos(window, null_mut(), x, y, wide, tall, SWP_NOZORDER | SWP_NOACTIVATE);
+        ChangeWindowMessageFilterEx(window, COME, MSGFLT_ALLOW, null_mut());
         ShowWindow(window, SW_SHOWNORMAL);
         computer::watch();
         let mut msg = MSG::default();
@@ -155,6 +156,18 @@ fn main() {
                 DispatchMessageW(&msg);
             }
         }
+    }
+}
+
+/// The window restores itself, because Windows does not let us do that when it has administrator rights and we don't.
+/// False when it does not answer.
+unsafe fn came_forward(open: HWND) -> bool {
+    const LONGEST_MS: u32 = 1000;
+    let (mut process, mut answer) = (0, 0);
+    unsafe {
+        GetWindowThreadProcessId(open, &mut process);
+        AllowSetForegroundWindow(process);
+        SendMessageTimeoutW(open, COME, 0, 0, SMTO_ABORTIFHUNG, LONGEST_MS, &mut answer) != 0 && answer == 1
     }
 }
 
@@ -694,6 +707,13 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
                 }
             }
             CHOSEN => show_facts(),
+            COME => {
+                if IsIconic(hwnd) != 0 {
+                    ShowWindow(hwnd, SW_RESTORE);
+                }
+                SetForegroundWindow(hwnd);
+                return 1;
+            }
             WM_COMMAND => match ((w & 0xffff) as i32, (w >> 16) as u32) {
                 (FIND, EN_CHANGE) => refresh(false),
                 (END, _) => end_selected(hwnd),
