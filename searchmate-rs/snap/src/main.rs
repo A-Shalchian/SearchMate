@@ -27,6 +27,8 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
 use windows_sys::Win32::UI::Shell::{FOLDERID_Screenshots, KF_FLAG_CREATE, SHGetKnownFolderPath};
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
+const CLASS: &str = "SearchMateSnap";
+
 struct Open {
     editor: Editor,
     back: Canvas,
@@ -37,7 +39,9 @@ thread_local! {
 }
 
 fn main() {
-    if alone("Local\\SearchMateSnap") {
+    if !alone("Local\\SearchMateSnap") {
+        unsafe { SetForegroundWindow(FindWindowW(wide(CLASS).as_ptr(), null())) };
+    } else {
         unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
         if draw::start() {
             run();
@@ -63,7 +67,7 @@ fn run() {
     let Some(editor) = Editor::new(shot, targets, scale) else { return };
     OPEN.set(Some(Open { editor, back }));
     unsafe {
-        let class = wide("SearchMateSnap");
+        let class = wide(CLASS);
         let module = GetModuleHandleW(null());
         let info = WNDCLASSW {
             lpfnWndProc: Some(window_proc),
@@ -194,6 +198,20 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
             WM_CHAR => {
                 let c = char::from_u32(w as u32).unwrap_or('\0');
                 edit(&mut |e| e.typed(c))
+            }
+            WM_ACTIVATE => {
+                let active = w & 0xFFFF != WA_INACTIVE as usize;
+                let drawn = OPEN.with_borrow(|o| o.as_ref().is_some_and(|o| !o.editor.shapes.is_empty()));
+                // Our own message is in front of it when it belongs to this window.
+                if active || GetWindow(l as HWND, GW_OWNER) != hwnd {
+                    if active || drawn {
+                        let place = if active { HWND_TOPMOST } else { HWND_NOTOPMOST };
+                        SetWindowPos(hwnd, place, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+                    } else {
+                        PostMessageW(hwnd, WM_CLOSE, 0, 0);
+                    }
+                }
+                DefWindowProcW(hwnd, message, w, l)
             }
             WM_ERASEBKGND => 1,
             WM_PAINT => {
