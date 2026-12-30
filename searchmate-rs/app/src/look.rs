@@ -59,6 +59,7 @@ impl Look {
         theme.set_tone(color(tone));
         theme.set_accent(color(accent));
         theme.set_zoom(self.zoom);
+        theme.set_icons(menus::icon_font().into());
         glass::menus(self.dark);
         menus::look(self.dark, self.zoom);
     }

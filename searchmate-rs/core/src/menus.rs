@@ -2,11 +2,12 @@
 
 use crate::shell::wide;
 use std::cell::RefCell;
+use std::ptr::null_mut;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, SIZE, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{
-    CLEARTYPE_QUALITY, CreateFontW, CreateSolidBrush, DT_LEFT, DT_NOPREFIX, DT_RIGHT, DT_SINGLELINE, DT_VCENTER, DeleteObject, DrawTextW,
-    ExcludeClipRect, FW_NORMAL, FillRect, GetDC, GetMonitorInfoW, GetStockObject, GetTextExtentPoint32W, HBRUSH, HDC, HFONT,
+    CLEARTYPE_QUALITY, CreateCompatibleDC, CreateFontW, CreateSolidBrush, DT_LEFT, DT_NOPREFIX, DT_RIGHT, DT_SINGLELINE, DT_VCENTER, DeleteDC, DeleteObject, DrawTextW,
+    ExcludeClipRect, FW_NORMAL, FillRect, GetDC, GetMonitorInfoW, GetStockObject, GetTextExtentPoint32W, GetTextFaceW, HBRUSH, HDC, HFONT,
     MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow, NULL_PEN, ReleaseDC, RoundRect, SelectObject, SetBkMode, SetTextColor, TRANSPARENT,
 };
 use windows_sys::Win32::UI::Controls::{DRAWITEMSTRUCT, MEASUREITEMSTRUCT, ODS_CHECKED, ODS_GRAYED, ODS_SELECTED, ODT_MENU};
@@ -17,6 +18,24 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     MIIM_SUBMENU, MIM_BACKGROUND, MNC_SELECT, SetMenuInfo, SetMenuItemInfoW, WM_DRAWITEM, WM_EXITMENULOOP, WM_INITMENUPOPUP, WM_MEASUREITEM,
     WM_MENUCHAR,
 };
+
+/// The font with the pictures for buttons. Windows 10 has only the older one, with the same pictures at the same numbers.
+pub fn icon_font() -> &'static str {
+    const NEW: &str = "Segoe Fluent Icons";
+    static FOUND: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    let found = *FOUND.get_or_init(|| unsafe {
+        let dc = CreateCompatibleDC(null_mut());
+        let font = CreateFontW(16, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, wide(NEW).as_ptr());
+        let before = SelectObject(dc, font);
+        let mut name = [0u16; 32];
+        let long = GetTextFaceW(dc, 32, name.as_mut_ptr()).max(1) as usize - 1;
+        SelectObject(dc, before);
+        DeleteObject(font);
+        DeleteDC(dc);
+        String::from_utf16_lossy(&name[..long]) == NEW
+    });
+    if found { NEW } else { "Segoe MDL2 Assets" }
+}
 
 const ROW: i32 = 34;
 const SMALLEST_ROW: i32 = 24;
@@ -153,7 +172,7 @@ unsafe fn take_over(window: HWND, menu: HMENU) {
             let name = wide(name);
             CreateFontW(-(height * scale) as i32, 0, 0, 0, FW_NORMAL as i32, 0, 0, 0, 1, 0, 0, CLEARTYPE_QUALITY as u32, 0, name.as_ptr())
         };
-        let (text_font, icon_font) = (font("Segoe UI", 14.5), font("Segoe Fluent Icons", 16.0));
+        let (text_font, icon_font) = (font("Segoe UI", 14.5), font(icon_font(), 16.0));
         let mut items = Vec::new();
         for i in 0..count {
             let mut text = vec![0u16; 512];

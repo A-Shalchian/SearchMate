@@ -322,7 +322,7 @@ export component PdfWindow inherits Window {
                     spacing: 2px;
                     Rectangle {
                         width: 32px;
-                        Text { text: "\u{e7c2}"; font-family: "Segoe Fluent Icons"; color: Theme.ink(0.82); accessible-role: none; }
+                        Text { text: "\u{e7c2}"; font-family: Theme.icons; color: Theme.ink(0.82); accessible-role: none; }
                         TouchArea {
                             mouse-cursor: MouseCursor.move;
                             moved => { root.item-moved(i, self.mouse-x - self.pressed-x, self.mouse-y - self.pressed-y); }
