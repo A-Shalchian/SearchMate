@@ -1,6 +1,7 @@
 //! Adding to a PDF, changing it, and saving it, for the window in `pdf`.
 
 use super::*;
+use searchmate_core::face::Face;
 use searchmate_core::pen::Picture;
 use searchmate_core::work::{self, Job as Change};
 use searchmate_core::{ink, photo};
@@ -412,6 +413,9 @@ impl Reader {
         self.remember_once();
         if let Some(item) = self.edits.placed.borrow_mut().get_mut(i) {
             item.text = text.to_owned();
+        }
+        if !text.is_ascii() && text.lines().any(|line| Face::for_text("Arial", false, false, line).is_none()) {
+            self.note("Some of these letters can't be put into a PDF. Take them out before you save.");
         }
         self.tell_changed();
     }

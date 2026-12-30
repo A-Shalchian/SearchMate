@@ -58,7 +58,9 @@ impl Face {
 
     /// The font, or a common one when it lacks some of the letters.
     pub fn for_text(family: &str, bold: bool, slanted: bool, text: &str) -> Option<(Face, Vec<Glyph>)> {
-        [family, "Arial", "Segoe UI", "Segoe UI Symbol"].iter().find_map(|family| {
+        const OTHERS: [&str; 8] =
+            ["Arial", "Segoe UI", "Segoe UI Symbol", "Microsoft YaHei", "Yu Gothic", "Malgun Gothic", "Microsoft JhengHei", "Nirmala UI"];
+        [family].iter().chain(&OTHERS).find_map(|family| {
             let face = Face::open(family, bold, slanted)?;
             let glyphs = face.set(text)?;
             Some((face, glyphs))
