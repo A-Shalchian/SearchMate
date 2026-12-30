@@ -427,8 +427,13 @@ impl App {
 
     /// Runs something that shows a window of Windows, and says so when it fails.
     pub fn with_windows(&self, what: &'static str, run: fn(&Path, isize) -> std::io::Result<()>) {
-        let (path, owner) = (self.pane().selected_paths().into_iter().next(), self.window_handle());
-        let Some(path) = path else { return };
+        if let Some(path) = self.pane().selected_paths().into_iter().next() {
+            self.with_windows_for(path, what, run);
+        }
+    }
+
+    pub fn with_windows_for(&self, path: PathBuf, what: &'static str, run: fn(&Path, isize) -> std::io::Result<()>) {
+        let owner = self.window_handle();
         std::thread::spawn(move || {
             if let Err(e) = run(&path, owner) {
                 on_ui_thread(move |app| app.note(format!("Can't {what}. {e}")));

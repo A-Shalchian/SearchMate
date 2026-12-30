@@ -406,8 +406,11 @@ impl App {
             "shortcut" => self.create_shortcuts(),
             "open-with" => self.open_with(),
             "open-with-windows" => {
+                let file = self.opening.borrow().as_ref().map(|o| o.path.clone());
                 self.close_palette();
-                self.with_windows("open this", verbs::open_with);
+                if let Some(file) = file {
+                    self.with_windows_for(file, "open this", verbs::open_with);
+                }
             }
             "run-as-admin" => self.with_windows("run this", verbs::run_as_admin),
             "wallpaper" => self.with_windows("use this picture", |path, _| verbs::set_wallpaper(path)),

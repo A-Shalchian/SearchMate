@@ -82,7 +82,7 @@ pub enum Choice {
 
 /// The file that the palette shows programs for.
 pub struct Opening {
-    path: PathBuf,
+    pub path: PathBuf,
     /// Nothing until Windows has answered.
     programs: Option<Vec<(Opener, Image)>>,
 }
@@ -202,7 +202,9 @@ impl App {
     pub fn run_palette(&self, i: usize) {
         let choice = self.palette.borrow().get(i).cloned();
         let file = self.opening.borrow().as_ref().map(|o| o.path.clone());
-        let none_fits = choice.is_none() && self.opening.borrow().as_ref().is_some_and(|o| o.programs.is_some());
+        if choice.is_none() && self.opening.borrow().as_ref().is_some_and(|o| o.programs.is_some()) {
+            return self.command("open-with-windows");
+        }
         self.close_palette();
         match choice {
             Some(Choice::Command(name)) => self.command(name),
@@ -215,7 +217,6 @@ impl App {
                     }
                 });
             }
-            None if none_fits => self.command("open-with-windows"),
             None => {}
         }
     }
