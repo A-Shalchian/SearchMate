@@ -507,13 +507,13 @@ export component PdfWindow inherits Window {
         leave := VerticalLayout {
             padding: 18px;
             spacing: 14px;
-            Text { text: "Save your changes to a copy before closing?"; color: Theme.ink(0.87); wrap: word-wrap; }
+            Text { text: root.note == "Printing" ? "It is still printing. Closing now can leave pages out." : "Save your changes to a copy before closing?"; color: Theme.ink(0.87); wrap: word-wrap; }
             HorizontalLayout {
                 spacing: 8px;
                 alignment: end;
                 TextButton { text: "Cancel"; clicked => { root.leave-answer(0); } }
-                TextButton { text: "Don't save"; clicked => { root.leave-answer(1); } }
-                TextButton { text: "Save"; primary: true; clicked => { root.leave-answer(2); } }
+                TextButton { text: root.note == "Printing" ? "Close anyway" : "Don't save"; clicked => { root.leave-answer(1); } }
+                if root.note != "Printing": TextButton { text: "Save"; primary: true; clicked => { root.leave-answer(2); } }
             }
         }
     }

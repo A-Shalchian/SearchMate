@@ -540,7 +540,11 @@ impl Reader {
         self.ui.window().with_winit_window(|w| glass::hwnd(w)).unwrap_or(0)
     }
 
-    fn in_background<T: Send + 'static>(&self, note: &str, work: impl FnOnce() -> T + Send + 'static, done: impl FnOnce(&Rc<Reader>, T) + Send + 'static) {
+    pub(super) fn is_busy(&self) -> bool {
+        self.edits.busy.get()
+    }
+
+    pub(super) fn in_background<T: Send + 'static>(&self, note: &str, work: impl FnOnce() -> T + Send + 'static, done: impl FnOnce(&Rc<Reader>, T) + Send + 'static) {
         self.edits.busy.set(true);
         self.note.stop();
         self.ui.set_note(note.into());
@@ -659,7 +663,7 @@ impl Reader {
     pub(super) fn asks_before_leaving(&self) -> bool {
         self.finish_line();
         self.choose(-1);
-        let asks = self.has_changes() || self.edits.busy.get();
+        let asks = self.has_changes() || self.is_busy();
         self.ui.set_leaving(asks);
         asks
     }

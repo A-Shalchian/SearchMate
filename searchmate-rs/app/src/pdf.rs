@@ -708,16 +708,21 @@ impl Reader {
     }
 
     fn print(&self) {
+        self.finish_line();
+        if self.is_busy() {
+            return self.note("One moment, the last change is still being made. Then print again.");
+        }
         let window = self.ui.window().with_winit_window(|w| glass::hwnd(w)).unwrap_or(0);
         let (whole, password) = (self.whole(), self.password.borrow().clone());
-        std::thread::spawn(move || {
+        let work = move || {
             shell::init_thread();
-            let printed = whole().map_or(Printed::Failed, |path| print::ask(window, &path, &password));
-            on_ui_thread(move |r| match printed {
-                Printed::Done => r.note("Sent to the printer"),
-                Printed::Failed => r.note("Printing did not work. Check the printer and try again."),
-                Printed::Cancelled => {}
-            });
+            whole().map(|path| print::ask(window, &path, &password))
+        };
+        self.in_background("Printing", work, |r, printed| match printed {
+            Ok(Printed::Done) => r.note("Sent to the printer"),
+            Ok(Printed::Failed) => r.note("Printing did not work. Check the printer and try again."),
+            Ok(Printed::Cancelled) => {}
+            Err(wrong) => r.note(&wrong),
         });
     }
 
