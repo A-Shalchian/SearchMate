@@ -276,8 +276,8 @@ export component PdfWindow inherits Window {
                 accessible-label: "Added text";
                 edited => { root.item-typed(i, self.text); }
                 key-pressed(e) => {
-                    if (e.text == Key.Escape) { root.command("escape"); return accept; }
-                    if (e.modifiers.control && e.text == "s") { root.command("save"); return accept; }
+                    if (e.text == Key.Escape) { root.command("escape"); keys.focus(); return accept; }
+                    if (e.modifiers.control && e.text == "s") { root.command("save"); keys.focus(); return accept; }
                     reject
                 }
                 init => { if (item.kind == 0 && item.text == "") { self.focus(); } }
@@ -373,6 +373,7 @@ export component PdfWindow inherits Window {
                 accepted => { root.line-done(self.text); keys.focus(); }
                 key-pressed(e) => {
                     if (e.text == Key.Escape) { root.command("escape"); keys.focus(); return accept; }
+                    if (e.modifiers.control && e.text == "s") { root.command("save"); keys.focus(); return accept; }
                     reject
                 }
                 init => { self.focus(); self.set-selection-offsets(10000, 10000); }
