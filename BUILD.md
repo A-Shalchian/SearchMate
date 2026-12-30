@@ -1,71 +1,32 @@
-# SearchMate - Build & Versioning Guide
+# Building SearchMate
 
-## Current Version
-Check `package.json` → `"version"` field (currently `1.0.0`)
+The app is in `searchmate-rs/`. The files in `src/`, and `package.json` in the main folder, belong to the old Electron version (1.4.4 and before). Only its `electron-builder` is still used, to make the installer.
 
----
+## Version numbers
 
-## Versioning (Semantic Versioning)
+The version is written in one place: `version` in `searchmate-rs/Cargo.toml`. All programs read it from there, and the build script copies it into the installer.
 
-Format: `MAJOR.MINOR.PATCH`
+- New features raise the middle number: 1.5.1 becomes 1.6.0.
+- Fixes alone raise the last number: 1.6.0 becomes 1.6.1.
 
-| Type | When to use | Example |
-|------|-------------|---------|
-| **PATCH** | Bug fixes, small tweaks | `1.0.0` → `1.0.1` |
-| **MINOR** | New features, backwards compatible | `1.0.1` → `1.1.0` |
-| **MAJOR** | Breaking changes, major rewrites | `1.1.0` → `2.0.0` |
+The number in `Cargo.toml` is the version that is being worked on. The top entry in `CHANGELOG.md` has the same number and says "not released yet" until the release is out.
 
-### Bump Version Commands
+## Release steps
+
+1. Run the tests: `cargo test --workspace` in `searchmate-rs`.
+2. In `CHANGELOG.md`, replace "not released yet" with the month and year.
+3. Commit and push.
+4. Build the installer with the command below.
+5. Make a GitHub release with the tag `v` plus the version, for example `v1.6.0`, and add the installer to it. Installed copies look for updates there once a day.
+6. Send the same version to winget.
+7. Raise the version in `Cargo.toml` when work on the next one starts.
+
+## Build
+
+You need Rust, Node.js and Git Bash. Run `npm install` in the main folder once.
+
 ```bash
-npm run version:patch    # 1.0.0 → 1.0.1
-npm run version:minor    # 1.0.0 → 1.1.0
-npm run version:major    # 1.0.0 → 2.0.0
+bash searchmate-rs/packaging/build.sh
 ```
 
-These commands automatically:
-1. Update `package.json` version
-2. Create a git commit with the version
-3. Create a git tag (e.g., `v1.0.1`)
-
----
-
-## Building for Windows
-
-### Prerequisites
-```bash
-npm install
-```
-
-### Build Commands
-
-| Command | Output | Use Case |
-|---------|--------|----------|
-| `npm run build` | Both installer + portable | Full release |
-| `npm run build:installer` | `.exe` installer | Users who want to install |
-| `npm run build:portable` | Single `.exe` file | No install needed, run anywhere |
-
-## Running Without VS Code
-
-### Option 1: Portable Build (Recommended)
-1. Run `npm run build:portable`
-2. Copy `dist/SearchMate-X.X.X-portable.exe` anywhere
-3. Double-click to run - no install needed
-
-### Option 2: Installer
-1. Run `npm run build:installer`
-2. Run `dist/SearchMate Setup X.X.X.exe`
-3. Install to your preferred location
-4. Launch from Start Menu or Desktop shortcut
-
-### Option 3: Auto-start with Windows
-After installing, add to startup:
-1. Press `Win + R`, type `shell:startup`
-2. Create shortcut to SearchMate in that folder
-
----
-
-## Icon Requirements
-- Location: `src/icon.png`
-- Minimum size: 256x256 (for best quality)
-- Format: PNG with transparency
-- Used for: Tray icon, window icon, installer icon
+The installer is then in `searchmate-rs/packaging/out/`.
