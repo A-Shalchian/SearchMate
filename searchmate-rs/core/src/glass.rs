@@ -124,6 +124,18 @@ pub fn windows_is_dark() -> bool {
     theme.and_then(|key| key.get_u32("AppsUseLightTheme")).is_ok_and(|light| light == 0)
 }
 
+/// How much larger Windows shows things on the screen under the mouse.
+pub fn scale_at_mouse() -> f32 {
+    use windows_sys::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
+    let (mut x, mut y) = (96, 96);
+    unsafe {
+        let mut mouse = std::mem::zeroed();
+        GetCursorPos(&mut mouse);
+        GetDpiForMonitor(MonitorFromPoint(mouse, MONITOR_DEFAULTTONEAREST), MDT_EFFECTIVE_DPI, &mut x, &mut y);
+    }
+    x as f32 / 96.0
+}
+
 /// The part of the screen under the mouse that the taskbar leaves free, as left, top, right, bottom.
 pub fn free_area() -> Option<[i32; 4]> {
     unsafe {

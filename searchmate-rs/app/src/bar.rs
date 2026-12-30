@@ -206,7 +206,8 @@ fn place(ui: &SearchWindow) {
     let zoom = ui.global::<Theme>().get_zoom();
     ui.window().with_winit_window(|w| {
         let Some([left, top, right, bottom]) = glass::free_area() else { return };
-        let scale = w.scale_factor() as f32;
+        // The window can still be on another screen, with another size of things.
+        let scale = glass::scale_at_mouse();
         let edge = (EDGE * scale) as i32;
         let (width, tallest) = ((if ui.get_preview_open() { WIDE } else { WIDTH } * zoom * scale) as i32, (TALLEST * zoom * scale) as i32);
         let x = match position.as_str() {
