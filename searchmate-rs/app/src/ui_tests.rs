@@ -759,7 +759,7 @@ fn browse_tabs_search_and_sleep() {
         for c in ["q", "q", "q"] {
             press(&a, &[], c);
         }
-        assert_eq!(a.ui.get_palette_items().row_count(), 1, "the way to the list of Windows is always there");
+        assert_eq!((a.ui.get_palette_items().row_count(), a.ui.get_open_with().as_str()), (0, "notes.txt"));
         press(&a, &[], Key::Escape);
         assert!(!a.ui.get_palette_open());
 

@@ -22,6 +22,14 @@ pub struct Opener {
     icon: String,
 }
 
+impl Opener {
+    /// Some programs stay in the list of Windows after they are removed.
+    fn is_gone(&self) -> bool {
+        let icon = Path::new(&self.icon);
+        icon.is_absolute() && !icon.exists() && !Path::new(&self.id).exists()
+    }
+}
+
 /// The best ones first. Call it on a thread of its own.
 pub fn list(path: &Path) -> Vec<Opener> {
     init_thread();
@@ -29,7 +37,7 @@ pub fn list(path: &Path) -> Vec<Opener> {
     let mut found: Vec<Opener> = Vec::new();
     for (_, mut opener) in handlers(path) {
         opener.is_default = default.as_ref().is_some_and(|d| d.eq_ignore_ascii_case(&opener.id));
-        if !opener.name.is_empty() && !found.iter().any(|f| f.id == opener.id && f.name == opener.name) {
+        if !opener.name.is_empty() && !opener.is_gone() && !found.iter().any(|f| f.id == opener.id && f.name == opener.name) {
             found.push(opener);
         }
     }
@@ -136,5 +144,8 @@ mod tests {
     fn a_program_that_is_gone_is_said() {
         let gone = Opener { name: "Gone".into(), id: "C:\\gone.exe".into(), is_default: false, icon: String::new() };
         assert!(open(Path::new("C:\\note.txt"), &gone).is_err());
+        assert!(!gone.is_gone(), "without an icon it can still be there");
+        assert!(Opener { icon: "C:\\gone\\gone.exe".into(), ..gone.clone() }.is_gone());
+        assert!(!Opener { icon: "@{Microsoft.Paint?ms-resource://Paint.png}".into(), ..gone }.is_gone());
     }
 }

@@ -405,6 +405,10 @@ impl App {
             "move-to" => self.send_to_folder(Mode::Move),
             "shortcut" => self.create_shortcuts(),
             "open-with" => self.open_with(),
+            "open-with-windows" => {
+                self.close_palette();
+                self.with_windows("open this", verbs::open_with);
+            }
             "run-as-admin" => self.with_windows("run this", verbs::run_as_admin),
             "wallpaper" => self.with_windows("use this picture", |path, _| verbs::set_wallpaper(path)),
             "properties" | "folder-properties" => {

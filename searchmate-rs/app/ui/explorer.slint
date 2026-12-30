@@ -10,6 +10,52 @@ export struct MapBlock { x: length, y: length, w: length, h: length, name: strin
 export struct ReportRow { title: string, detail: string, header: bool, can-pick: bool, picked: bool }
 export struct PaletteItem { title: string, detail: string, folder: bool, program: bool, icon: image }
 
+component Choices inherits ListView {
+    in property <[PaletteItem]> items;
+    in property <int> selected;
+    in property <length> row-h: 34px;
+    in property <length> icon-size: 16px;
+    callback run(int);
+    accessible-role: none;
+    public function reveal(i: int) {
+        if (i * root.row-h < -self.content-y) {
+            self.content-y = -i * root.row-h;
+        } else if ((i + 1) * root.row-h > -self.content-y + self.height) {
+            self.content-y = self.height - (i + 1) * root.row-h;
+        }
+    }
+    for item[i] in root.items: Rectangle {
+        height: root.row-h;
+        accessible-role: list-item;
+        accessible-label: item.title;
+        accessible-description: item.detail;
+        accessible-item-index: i;
+        accessible-item-selectable: true;
+        accessible-item-selected: i == root.selected;
+        accessible-action-default => { root.run(i); }
+        Rectangle {
+            x: 0px;
+            // The scrollbar lies on top of the list.
+            width: parent.width - 14px;
+            border-radius: 6px;
+            background: i == root.selected ? Theme.ink(0.11) : touch.has-hover ? Theme.ink(0.05) : transparent;
+            touch := TouchArea { clicked => { root.run(i); } }
+            HorizontalLayout {
+                padding-left: 10px;
+                padding-right: 10px;
+                spacing: 12px;
+                if !item.program: Glyph { width: root.icon-size; text: item.folder ? "\u{e8b7}" : "\u{e756}"; opacity: 0.6; }
+                if item.program: Rectangle {
+                    width: root.icon-size;
+                    Image { width: root.icon-size; height: root.icon-size; source: item.icon; image-fit: contain; }
+                }
+                Text { accessible-role: none; text: item.title; color: Theme.ink(0.92); vertical-alignment: center; }
+                Text { accessible-role: none; horizontal-stretch: 1; text: item.detail; color: Theme.ink(0.44); font-size: 11.5 * Theme.px; overflow: elide; horizontal-alignment: TextHorizontalAlignment.right; vertical-alignment: center; }
+            }
+        }
+    }
+}
+
 component Dots inherits Rectangle {
     in property <int> mark;
     in property <int> tag;
@@ -555,7 +601,8 @@ export component Explorer inherits Window {
     callback seek(float);
 
     in property <bool> palette-open;
-    in property <string> palette-hint;
+    /// The name of the file that the list has programs for. Empty when it has commands.
+    in property <string> open-with;
     in property <[PaletteItem]> palette-items;
     in-out property <int> palette-selected;
     in-out property <string> palette-text <=> palette-field.text;
@@ -607,14 +654,12 @@ export component Explorer inherits Window {
     public function focus-search-end() { search-field.activate-end(); }
     public function focus-address-end() { address-field.activate-end(); }
     public function focus-address() { address-field.activate(); }
-    public function focus-palette() { palette-field.activate(); }
+    public function focus-palette() {
+        if (root.open-with == "") { palette-field.activate(); } else { program-field.activate(); }
+    }
     public function pick-palette(i: int) {
         root.palette-selected = i;
-        if (i * 34px < -palette-list.content-y) {
-            palette-list.content-y = -i * 34px;
-        } else if ((i + 1) * 34px > -palette-list.content-y + palette-list.height) {
-            palette-list.content-y = palette-list.height - (i + 1) * 34px;
-        }
+        if (root.open-with == "") { palette-list.reveal(i); } else { program-list.reveal(i); }
     }
     public function focus-bulk() {
         if (root.bulk-numbered) { base-field.activate(); } else { find-field.activate(); }
@@ -1079,7 +1124,7 @@ export component Explorer inherits Window {
         }
 
         Overlay {
-            visible: root.palette-open;
+            visible: root.palette-open && root.open-with == "";
             dismissed => { root.command("palette-close"); }
             Rectangle {
                 y: 60px;
@@ -1095,32 +1140,78 @@ export component Explorer inherits Window {
                     padding: 8px;
                     spacing: 6px;
                     Spoken { text: root.palette-open && root.palette-selected < root.palette-items.length ? root.palette-items[root.palette-selected].title : ""; }
-                    palette-field := Field { label: root.palette-hint; placeholder: root.palette-hint; edited(t) => { root.palette-changed(t); } }
-                    palette-list := ListView {
-                        accessible-role: none;
-                        height: clamp(root.palette-items.length, 1, 10) * 34px;
-                        for item[i] in root.palette-items: Rectangle {
-                            height: 34px;
-                            border-radius: 5px;
-                            accessible-role: list-item;
-                            accessible-label: item.title;
-                            accessible-description: item.detail;
-                            accessible-item-index: i;
-                            accessible-item-selectable: true;
-                            accessible-item-selected: i == root.palette-selected;
-                            accessible-action-default => { root.palette-run(i); }
-                            background: i == root.palette-selected ? Theme.ink(0.11) : item-touch.has-hover ? Theme.ink(0.05) : transparent;
-                            item-touch := TouchArea { clicked => { root.palette-run(i); } }
-                            HorizontalLayout {
-                                padding-left: 10px;
-                                padding-right: 14px;
-                                spacing: 12px;
-                                if !item.program: Glyph { accessible-role: none; width: 16px; text: item.folder ? "\u{e8b7}" : "\u{e756}"; opacity: 0.6; }
-                                if item.program: Image { accessible-role: none; width: 16px; source: item.icon; image-fit: contain; }
-                                Text { accessible-role: none; text: item.title; color: Theme.ink(0.92); vertical-alignment: center; }
-                                Text { accessible-role: none; horizontal-stretch: 1; text: item.detail; color: Theme.ink(0.44); font-size: 11.5 * Theme.px; overflow: elide; horizontal-alignment: TextHorizontalAlignment.right; vertical-alignment: center; }
+                    palette-field := Field { label: "Command"; placeholder: "Type a command or a folder name"; edited(t) => { root.palette-changed(t); } }
+                    palette-list := Choices {
+                        height: clamp(self.items.length, 1, 10) * self.row-h;
+                        items: root.palette-items;
+                        selected: root.palette-selected;
+                        run(i) => { root.palette-run(i); }
+                    }
+                }
+            }
+        }
+
+        Overlay {
+            visible: root.palette-open && root.open-with != "";
+            dismissed => { root.command("palette-close"); }
+            Rectangle {
+                width: min(parent.width - 40px, 440px);
+                height: min(parent.height - 40px, 520px);
+                border-radius: 12px;
+                border-width: 1px;
+                border-color: Theme.ink(0.14);
+                background: Theme.panel;
+                clip: true;
+                TouchArea { }
+                VerticalLayout {
+                    HorizontalLayout {
+                        padding: 16px;
+                        padding-left: 20px;
+                        padding-bottom: 12px;
+                        spacing: 12px;
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            spacing: 3px;
+                            Text { text: "Open with"; color: Theme.ink(0.92); font-size: 16 * Theme.px; font-weight: 600; }
+                            Text { text: root.open-with; color: Theme.ink(0.5); font-size: 12 * Theme.px; overflow: elide; }
+                        }
+                        VerticalLayout {
+                            alignment: start;
+                            ToolButton { label: "Close"; glyph: "\u{e711}"; glyph-size: 11px; clicked => { root.command("palette-close"); } }
+                        }
+                    }
+                    HorizontalLayout {
+                        padding-left: 16px;
+                        padding-right: 16px;
+                        padding-bottom: 10px;
+                        program-field := Field { text <=> root.palette-text; placeholder: "Search programs"; edited(t) => { root.palette-changed(t); } }
+                    }
+                    HorizontalLayout {
+                        vertical-stretch: 1;
+                        padding-left: 12px;
+                        padding-right: 4px;
+                        Rectangle {
+                            program-list := Choices {
+                                row-h: 44px;
+                                icon-size: 24px;
+                                items: root.palette-items;
+                                selected: root.palette-selected;
+                                run(i) => { root.palette-run(i); }
+                            }
+                            if root.palette-items.length == 0 && root.palette-text != "": Text {
+                                text: "No program with that name.\nPress Enter for the list of Windows.";
+                                color: Theme.ink(0.5);
+                                horizontal-alignment: center;
                             }
                         }
+                    }
+                    Rectangle { height: 1px; background: Theme.ink(0.08); }
+                    HorizontalLayout {
+                        padding: 12px;
+                        padding-left: 16px;
+                        padding-right: 16px;
+                        TextButton { text: "More programs, or change the default\u{2026}"; clicked => { root.command("open-with-windows"); } }
+                        Rectangle { horizontal-stretch: 1; }
                     }
                 }
             }

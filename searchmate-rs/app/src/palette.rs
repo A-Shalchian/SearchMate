@@ -78,7 +78,6 @@ pub enum Choice {
     Command(&'static str),
     Folder(PathBuf),
     Program(Opener),
-    WindowsList,
 }
 
 /// The file that the palette shows programs for.
@@ -91,12 +90,12 @@ pub struct Opening {
 impl App {
     pub fn open_palette(&self) {
         *self.opening.borrow_mut() = None;
-        self.show_palette("Type a command or a folder name");
+        self.show_palette("");
     }
 
-    fn show_palette(&self, hint: &str) {
+    fn show_palette(&self, open_with: &str) {
         self.pane().stop_rename();
-        self.ui.set_palette_hint(hint.into());
+        self.ui.set_open_with(open_with.into());
         self.ui.set_palette_text(SharedString::new());
         self.ui.set_palette_open(true);
         self.palette_changed("");
@@ -117,7 +116,7 @@ impl App {
             return self.with_windows("open this", verbs::open_with);
         }
         *self.opening.borrow_mut() = Some(Opening { path: path.clone(), programs: None });
-        self.show_palette(&format!("Open {} with", tab::title(&path)));
+        self.show_palette(&tab::title(&path));
         std::thread::spawn(move || {
             let found = openers::list(&path);
             let (file, programs) = (path.clone(), found.iter().map(|o| (o.clone(), None)).collect());
@@ -138,7 +137,7 @@ impl App {
         }
         let picked = self.ui.get_palette_selected();
         self.palette_changed(&self.ui.get_palette_text());
-        self.ui.invoke_pick_palette(picked.min(self.palette.borrow().len() as i32 - 1));
+        self.ui.invoke_pick_palette(picked.min(self.palette.borrow().len() as i32 - 1).max(0));
     }
 
     fn list_programs(&self, opening: &Opening, terms: &[String]) {
@@ -149,11 +148,6 @@ impl App {
                 items.push(PaletteItem { title: opener.name.as_str().into(), detail: detail.into(), folder: false, program: true, icon: icon.clone() });
                 choices.push(Choice::Program(opener.clone()));
             }
-        }
-        if opening.programs.is_some() {
-            let title = "More programs, or change the default\u{2026}";
-            items.push(PaletteItem { title: title.into(), detail: "Windows".into(), ..Default::default() });
-            choices.push(Choice::WindowsList);
         }
         *self.palette.borrow_mut() = choices;
         self.ui.set_palette_items(ModelRc::new(VecModel::from(items)));
@@ -208,11 +202,11 @@ impl App {
     pub fn run_palette(&self, i: usize) {
         let choice = self.palette.borrow().get(i).cloned();
         let file = self.opening.borrow().as_ref().map(|o| o.path.clone());
+        let none_fits = choice.is_none() && self.opening.borrow().as_ref().is_some_and(|o| o.programs.is_some());
         self.close_palette();
         match choice {
             Some(Choice::Command(name)) => self.command(name),
             Some(Choice::Folder(path)) => self.pane().go(path),
-            Some(Choice::WindowsList) => self.with_windows("open this", verbs::open_with),
             Some(Choice::Program(opener)) => {
                 let Some(file) = file else { return };
                 std::thread::spawn(move || {
@@ -221,6 +215,7 @@ impl App {
                     }
                 });
             }
+            None if none_fits => self.command("open-with-windows"),
             None => {}
         }
     }
