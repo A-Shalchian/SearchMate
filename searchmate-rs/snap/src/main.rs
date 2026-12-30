@@ -9,7 +9,7 @@ mod tests;
 use draw::wide;
 use editor::{Editor, Then};
 use shot::Canvas;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::os::windows::ffi::OsStringExt;
 use std::path::PathBuf;
 use std::ptr::{null, null_mut};
@@ -36,6 +36,7 @@ struct Open {
 
 thread_local! {
     static OPEN: RefCell<Option<Open>> = const { RefCell::new(None) };
+    static HALF: Cell<Option<u16>> = const { Cell::new(None) };
 }
 
 fn main() {
@@ -199,8 +200,16 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
             }
             WM_RBUTTONUP => edit(&mut |_| Then::Close),
             WM_CHAR => {
-                let c = char::from_u32(w as u32).unwrap_or('\0');
-                edit(&mut |e| e.typed(c))
+                // An emoji comes in two halves.
+                let first = HALF.take();
+                let units = first.into_iter().chain([w as u16]);
+                match char::decode_utf16(units).last() {
+                    Some(Ok(c)) => edit(&mut |e| e.typed(c)),
+                    _ => {
+                        HALF.set(Some(w as u16));
+                        0
+                    }
+                }
             }
             WM_ACTIVATE => {
                 let active = w & 0xFFFF != WA_INACTIVE as usize;
