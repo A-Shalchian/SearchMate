@@ -531,6 +531,8 @@ impl App {
                 _ if is(Key::DownArrow) => self.move_in_palette(1),
                 _ if is(Key::UpArrow) => self.move_in_palette(-1),
                 _ if is(Key::Return) => self.run_palette(self.ui.get_palette_selected() as usize),
+                // It would go to something behind this window.
+                _ if is(Key::Tab) || is(Key::Backtab) => {}
                 _ => return false,
             }
             return true;
