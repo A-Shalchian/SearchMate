@@ -1,5 +1,35 @@
 # Changelog
 
+## 1.6.0 (not released yet)
+
+SearchMate now has five more tools in the same install. A first screen asks which ones you want, and the settings have a switch for each.
+
+**PDF viewer.** Read, search, print and sign PDFs. You can add text, change text that is already there, save a PDF as a Word file, or make it smaller. Your original file stays as it is.
+
+**Photo viewer.** Photos open at once. Arrow keys go to the next one, the wheel zooms, and R turns the photo.
+
+**Preview with Space.** Select a file on the desktop or in a folder and press Space to see it large. It also shows what is inside a folder.
+
+**Screenshots.** Press F9 and click a window or draw a box. You can add arrows, boxes, text and lines, or hide a part. Then copy or save it.
+
+**Task manager.** Shows every program with its processor and memory use, and details about your computer. A switch in the settings opens it from the taskbar and with Ctrl+Shift+Esc instead of the one from Windows.
+
+**Open with.** The list of programs opens at once in its own window.
+
+### Fixed
+
+- Search: files from a folder you removed came back in the results.
+- Search: some folders you added never showed up, for example one named "build" or "dist".
+- Search: names to leave out needed the exact capital letters.
+- Search: the bar was off centre on a second screen with another size of text.
+- Settings: "Start with Windows" showed on when it was turned off in Windows.
+- File explorer: it closed by itself when you closed the right pane while a server was still connecting.
+- File explorer: after you deleted a search result, another file got selected.
+- File explorer: Duplicate put copies of files from many folders into one folder.
+- File explorer: when a moved folder leaves an empty one behind, you now get a message.
+- File explorer: keys stopped working when you scrolled away while renaming.
+- Windows 10: many buttons had no picture.
+
 ## 1.5.1 (December 2026)
 
 - Setup no longer crashes on some first installs. It used to close without a word and install nothing.

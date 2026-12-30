@@ -63,7 +63,7 @@ These are done and being tested. They are not in the download yet.
 - `Space` previews on the desktop
 - A faster "Open with"
 
-The [changelog](CHANGELOG.md) has everything that is already out.
+The [changelog](CHANGELOG.md) says what each version has.
 
 ## If Windows warns you
 
