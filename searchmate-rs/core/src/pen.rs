@@ -299,8 +299,11 @@ pub fn retype(doc: &mut Document, page: u32, from: usize, to: usize, text: &str)
     }
 
     let mut steps = match &home.part {
-        None => Content::decode(&doc.get_page_content(id).map_err(|_| LOST)?).map_err(|_| LOST)?.operations,
-        Some(name) => written::part(doc, &sheet.resources, name).and_then(written::steps_of).ok_or(LOST)?,
+        None => written::whole_steps(&doc.get_page_content(id).map_err(|_| LOST)?).ok_or(LOST)?,
+        Some(name) => {
+            let data = written::part(doc, &sheet.resources, name).and_then(written::data_of).ok_or(LOST)?;
+            written::whole_steps(&data).ok_or(LOST)?
+        }
     };
     let again = Content { operations: steps.clone() }.encode().ok().and_then(|data| Content::decode(&data).ok());
     if again.is_none_or(|again| again.operations.len() != steps.len()) {

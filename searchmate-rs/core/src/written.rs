@@ -75,8 +75,16 @@ pub fn put(resources: &mut Dictionary, kind: &[u8], name: Vec<u8>, what: Object)
 }
 
 pub fn steps_of(stream: &Stream) -> Option<Vec<Operation>> {
-    let data = if stream.filters().is_ok() { stream.decompressed_content().ok()? } else { stream.content.clone() };
-    Some(Content::decode(&data).ok()?.operations)
+    Some(Content::decode(&data_of(stream)?).ok()?.operations)
+}
+
+pub fn data_of(stream: &Stream) -> Option<Vec<u8>> {
+    if stream.filters().is_ok() { stream.decompressed_content().ok() } else { Some(stream.content.clone()) }
+}
+
+/// None when there is a mistake in it. `Content::decode` leaves out everything after one, so writing that back would lose it.
+pub fn whole_steps(data: &[u8]) -> Option<Vec<Operation>> {
+    Some(Content::decode_strict(data).ok()?.operations)
 }
 
 pub fn part<'a>(doc: &'a Document, resources: &'a Dictionary, name: &[u8]) -> Option<&'a Stream> {
