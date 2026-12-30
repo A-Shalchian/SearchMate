@@ -434,8 +434,11 @@ fn copy_trees(pairs: Vec<Pair>, mode: Mode, progress: &Progress, report: &mut Re
         let stopped = |root: &usize| cancelled && incomplete.contains(root);
         for (root, dirs) in dirs.iter().enumerate().filter(|(root, _)| !handed_over.contains(root) && !stopped(root)) {
             for (from, _) in dirs.iter().rev() {
-                if fs::remove_dir(real(from)).is_err() {
-                    failed_roots.insert(root);
+                if let Err(e) = fs::remove_dir(real(from))
+                    && failed_roots.insert(root)
+                    && !incomplete.contains(&root)
+                {
+                    report.failed.push((from.clone(), format!("Everything was moved, but the empty folder is still there. {e}")));
                 }
             }
         }
