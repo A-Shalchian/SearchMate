@@ -17,7 +17,6 @@ Press `Ctrl+Space` anywhere, type a few letters and press Enter. Files, folders 
 - Finds files, folders and apps while you type. New files show up right away.
 - `Ctrl+P` shows what is in a file without opening it.
 - `type:pdf`, `size:>10mb` and `date:week` narrow the list.
-- `text:invoice` looks inside code, notes, PDFs and Office files.
 
 | Key | What it does |
 |-----|--------------|
@@ -36,6 +35,7 @@ Press `Ctrl+Space` anywhere, type a few letters and press Enter. Files, folders 
 - `Space` previews PDFs, videos, photos and code.
 - `Ctrl+Z` brings back files you deleted to the Recycle Bin.
 - Opens ZIP, 7z and RAR files.
+- `text:invoice` in its search box looks inside code, notes, PDFs and Office files.
 - `Ctrl+K` runs any command by name.
 - Finds duplicate files and compares two folders.
 - Shows Git changes and color tags.
