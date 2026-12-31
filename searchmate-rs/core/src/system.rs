@@ -25,6 +25,7 @@ const RUN: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 const TURNED_OFF: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run";
 const OWN: &str = "Software\\SearchMate";
 const KEYS: &str = "Keys";
+const ALL_MONITORS: &str = "ScreenshotAllMonitors";
 const NAME: &str = "SearchMate";
 const CLASSES: &str = "Software\\Classes";
 /// The command Windows runs for Win+E. New Windows 11 versions skip it, see `win_e`.
@@ -209,6 +210,15 @@ pub fn note_working_keys(keys: &str) {
 
 pub fn working_keys() -> Option<String> {
     CURRENT_USER.open(OWN).and_then(|k| k.get_string(KEYS)).ok()
+}
+
+/// Whether Ctrl+A in a screenshot takes all monitors. The screenshot program reads it from there too.
+pub fn screenshot_all_monitors() -> bool {
+    CURRENT_USER.open(OWN).and_then(|k| k.get_u32(ALL_MONITORS)).is_ok_and(|on| on != 0)
+}
+
+pub fn set_screenshot_all_monitors(on: bool) -> io::Result<()> {
+    text(CURRENT_USER.create(OWN).and_then(|k| k.set_u32(ALL_MONITORS, on as u32)))
 }
 
 /// Windows asks the user for permission first, so this waits for the answer.

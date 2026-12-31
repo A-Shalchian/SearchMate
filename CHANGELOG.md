@@ -10,7 +10,7 @@ SearchMate now has five more tools in the same install. A first screen asks whic
 
 **Preview with Space.** Select a file on the desktop or in a folder and press Space to see it large. It also shows what is inside a folder.
 
-**Screenshots.** Press F9 and click a window or draw a box. You can add arrows, boxes, text and lines, or hide a part. Then copy or save it.
+**Screenshots.** Press F9 and click a window or draw a box. You can add arrows, boxes, text and lines, or hide a part. Then copy or save it. Ctrl+A takes the whole monitor you clicked last, or all monitors when you switch that on in the settings.
 
 **Task manager.** Shows every program with its processor and memory use, and details about your computer. A switch in the settings opens it from the taskbar and with Ctrl+Shift+Esc instead of the one from Windows.
 

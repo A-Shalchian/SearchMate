@@ -132,6 +132,7 @@ component ShortcutButton inherits Rectangle {
 component Tools inherits Card {
     in property <bool> main-explorer;
     in property <bool> snap;
+    in property <bool> snap-all;
     in property <string> snap-keys;
     in property <string> snap-note;
     in property <bool> photos;
@@ -163,6 +164,11 @@ component Tools inherits Card {
                 Switch { label: "Screenshots"; on: root.snap; toggled(on) => { root.set-switch("snap", on); } }
             }
         }
+    }
+    if root.snap: Line {
+        label: "Ctrl+A takes all monitors";
+        note: "For screenshots. When this is off, Ctrl+A takes the monitor you clicked last";
+        Switch { label: "Ctrl+A takes all monitors in a screenshot"; on: root.snap-all; toggled(on) => { root.set-switch("snap-all", on); } }
     }
     Line {
         label: "Photos and PDFs";
@@ -203,6 +209,7 @@ export component SettingsWindow inherits Window {
     in property <bool> startup;
     in property <bool> main-explorer;
     in property <bool> snap;
+    in property <bool> snap-all;
     in property <string> snap-keys;
     in property <string> snap-note;
     in property <bool> space-preview;
@@ -296,6 +303,7 @@ export component SettingsWindow inherits Window {
                 Tools {
                     main-explorer: root.main-explorer;
                     snap: root.snap;
+                    snap-all: root.snap-all;
                     snap-keys: root.snap-keys;
                     snap-note: root.snap-note;
                     photos: root.photos;

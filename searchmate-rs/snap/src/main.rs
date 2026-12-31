@@ -20,6 +20,7 @@ use windows_sys::Win32::System::DataExchange::*;
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::Memory::*;
 use windows_sys::Win32::System::Ole::CF_DIB;
+use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
 use windows_sys::Win32::System::SystemInformation::GetLocalTime;
 use windows_sys::Win32::System::Threading::CreateMutexW;
 use windows_sys::Win32::UI::HiDpi::*;
@@ -59,7 +60,8 @@ fn run() {
     let pressed = last_pressed();
     let targets = shot::targets(all);
     let (Some(shot), Some(back)) = (shot::take(all), Canvas::new(all.w, all.h)) else { return };
-    let Some(editor) = Editor::new(shot, targets, (pressed.x - all.x, pressed.y - all.y), scale_at(mouse())) else { return };
+    let Some(mut editor) = Editor::new(shot, targets, (pressed.x - all.x, pressed.y - all.y), scale_at(mouse())) else { return };
+    editor.all_monitors = takes_all_monitors();
     OPEN.set(Some(Open { editor, back }));
     unsafe {
         let class = wide(CLASS);
@@ -87,6 +89,14 @@ fn run() {
             DispatchMessageW(&msg);
         }
     }
+}
+
+/// The settings window of SearchMate writes this.
+fn takes_all_monitors() -> bool {
+    let (mut on, mut size) = (0u32, 4u32);
+    let (key, name) = (wide("Software\\SearchMate"), wide("ScreenshotAllMonitors"));
+    let read = unsafe { RegGetValueW(HKEY_CURRENT_USER, key.as_ptr(), name.as_ptr(), RRF_RT_REG_DWORD, null_mut(), (&raw mut on).cast(), &mut size) };
+    read == 0 && on != 0
 }
 
 fn mouse() -> POINT {

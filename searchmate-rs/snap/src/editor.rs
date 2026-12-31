@@ -80,6 +80,8 @@ pub struct Editor {
     mouse: (i32, i32),
     /// Where the mouse was pressed last. Ctrl+A takes the monitor there.
     pressed: (i32, i32),
+    /// Ctrl+A takes all monitors together.
+    pub all_monitors: bool,
     typing: bool,
     pub scale: f32,
     icons: &'static str,
@@ -99,6 +101,7 @@ impl Editor {
             drag: Drag::None,
             mouse: (-1, -1),
             pressed,
+            all_monitors: false,
             typing: false,
             scale,
             icons: ICONS.into_iter().find(|f| draw::has_font(f)).unwrap_or(FONT),
@@ -121,7 +124,7 @@ impl Editor {
     fn pick_all(&mut self) -> Then {
         self.finish_text();
         self.drag = Drag::None;
-        self.picked = Some(self.monitor(self.pressed).unwrap_or(self.shot.all()));
+        self.picked = Some(self.monitor(self.pressed).filter(|_| !self.all_monitors).unwrap_or(self.shot.all()));
         Then::Picked
     }
 

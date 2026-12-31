@@ -53,6 +53,17 @@ fn ctrl_a_takes_the_monitor_that_was_clicked_last() {
 }
 
 #[test]
+fn ctrl_a_takes_all_monitors_when_that_is_switched_on() {
+    let (mut e, _) = two_monitors();
+    e.all_monitors = true;
+    e.typed('\u{1}');
+    assert_eq!(e.picked, Some(Area { x: 0, y: 0, w: 1000, h: 700 }));
+    let close = e.spot(Button::Close).unwrap();
+    assert!(close.y + close.h <= 700 && close.x + close.w <= 1000);
+    assert!(close.x + close.w <= 600 || close.y + close.h <= 500);
+}
+
+#[test]
 fn ctrl_a_works_in_the_middle_of_a_drag_or_a_text() {
     let (mut e, [first, _]) = two_monitors();
     e.press((100, 100));

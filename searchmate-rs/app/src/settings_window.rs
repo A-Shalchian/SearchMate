@@ -98,6 +98,7 @@ fn connect(ui: &SettingsWindow) {
             with_window(|ui| ui.set_snap_note(if taken { TAKEN } else { "" }.into()));
             save(config::SNAP, json!(on));
         }
+        "snap-all" => say(system::set_screenshot_all_monitors(on)),
         "tasks" | "replace-tasks" => {
             let owner = owner();
             std::thread::spawn(move || {
@@ -231,6 +232,7 @@ fn refresh(ui: &SettingsWindow) {
     ui.set_remember(config.remember);
     ui.set_preview(config.preview);
     ui.set_snap(config.snap);
+    ui.set_snap_all(system::screenshot_all_monitors());
     ui.set_tasks(config.tasks);
     ui.set_replace_tasks(system::replaces_task_manager());
     ui.set_space_preview(config.space_preview);
