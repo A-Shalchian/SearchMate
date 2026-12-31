@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.5.2 (not released yet)
+## 1.5.2 (December 2026)
 
 SearchMate now has five more tools in the same install. A first screen asks which ones you want, and the settings have a switch for each.
 
@@ -12,7 +12,11 @@ SearchMate now has five more tools in the same install. A first screen asks whic
 
 **Screenshots.** Press F9 and click a window or draw a box. You can add arrows, boxes, text and lines, or hide a part. Then copy or save it. Ctrl+A takes the whole monitor you clicked last, or all monitors when you switch that on in the settings.
 
+![A box, an arrow and text drawn on a screenshot](assets/changelog/screenshots.png)
+
 **Task manager.** Shows every program with its processor and memory use, and details about your computer. A switch in the settings opens it from the taskbar and with Ctrl+Shift+Esc instead of the one from Windows.
+
+![The task manager](assets/changelog/task-manager.png)
 
 **Open with.** The list of programs opens at once in its own window.
 
