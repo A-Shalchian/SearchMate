@@ -78,13 +78,15 @@ pub struct Editor {
     color: usize,
     drag: Drag,
     mouse: (i32, i32),
+    /// Where the mouse was pressed last. Ctrl+A takes the monitor there.
+    pressed: (i32, i32),
     typing: bool,
     pub scale: f32,
     icons: &'static str,
 }
 
 impl Editor {
-    pub fn new(shot: Canvas, targets: Vec<Area>, scale: f32) -> Option<Editor> {
+    pub fn new(shot: Canvas, targets: Vec<Area>, pressed: (i32, i32), scale: f32) -> Option<Editor> {
         let dark = shot.darker()?;
         Some(Editor {
             shot,
@@ -96,6 +98,7 @@ impl Editor {
             color: 0,
             drag: Drag::None,
             mouse: (-1, -1),
+            pressed,
             typing: false,
             scale,
             icons: ICONS.into_iter().find(|f| draw::has_font(f)).unwrap_or(FONT),
@@ -110,18 +113,30 @@ impl Editor {
         self.targets.iter().find(|t| t.has(self.mouse)).copied()
     }
 
+    /// The monitors come after the windows.
+    fn monitor(&self, at: (i32, i32)) -> Option<Area> {
+        self.targets.iter().rev().find(|t| t.has(at)).copied()
+    }
+
+    fn pick_all(&mut self) -> Then {
+        self.finish_text();
+        self.drag = Drag::None;
+        self.picked = Some(self.monitor(self.pressed).unwrap_or(self.shot.all()));
+        Then::Picked
+    }
+
     /// Below the picked part when there is room, above it or inside it otherwise.
     fn bar(&self, a: Area) -> Area {
         let (w, h, gap) = (self.px(38.0) * BUTTONS.len() as i32 + self.px(8.0), self.px(44.0), self.px(8.0));
         let middle = (a.x + a.w / 2, a.y + a.h / 2);
-        let screen = self.targets.iter().rev().find(|t| t.has(middle)).copied().unwrap_or(self.shot.all());
+        let screen = self.monitor(middle).or(self.monitor(self.pressed)).unwrap_or(self.shot.all());
         let bottom = screen.y + screen.h;
         let y = if a.y + a.h + gap + h <= bottom {
             a.y + a.h + gap
         } else if a.y - gap - h >= screen.y {
             a.y - gap - h
         } else {
-            a.y + a.h - gap - h
+            (a.y + a.h).min(bottom) - gap - h
         };
         let right = (screen.x + screen.w - w).max(screen.x);
         Area { x: (a.x + a.w - w).clamp(screen.x, right), y, w, h }
@@ -152,6 +167,7 @@ impl Editor {
 
     pub fn press(&mut self, at: (i32, i32)) -> Then {
         self.mouse = at;
+        self.pressed = at;
         let Some(a) = self.picked else {
             self.drag = Drag::Pick(at);
             return Then::Redraw;
@@ -268,7 +284,7 @@ impl Editor {
                 '\r' => s.push('\n'),
                 '\u{1b}' => self.finish_text(),
                 c if !c.is_control() => s.push(c),
-                '\u{3}' | '\u{13}' => return self.shortcut(c),
+                '\u{1}' | '\u{3}' | '\u{13}' => return self.shortcut(c),
                 _ => {}
             }
             return Then::Redraw;
@@ -279,6 +295,7 @@ impl Editor {
     fn shortcut(&mut self, c: char) -> Then {
         match c {
             '\u{1b}' => Then::Close,
+            '\u{1}' => self.pick_all(),
             _ if self.picked.is_none() => Then::Nothing,
             '\r' | '\u{3}' => self.click(Button::Copy),
             '\u{13}' => self.click(Button::Save),

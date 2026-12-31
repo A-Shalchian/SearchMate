@@ -10,7 +10,7 @@ fn editor() -> Editor {
         *p = if (x / 6 + y / 6) % 2 == 0 { 0xffffff } else { (x as u32 / 4) << 16 | 0x4080 };
     }
     let screen = c.all();
-    Editor::new(c, vec![Area { x: 50, y: 40, w: 300, h: 200 }, screen], 1.0).unwrap()
+    Editor::new(c, vec![Area { x: 50, y: 40, w: 300, h: 200 }, screen], (0, 0), 1.0).unwrap()
 }
 
 fn drag(e: &mut Editor, from: (i32, i32), to: (i32, i32)) -> Then {
@@ -32,6 +32,40 @@ fn a_click_takes_the_window_under_the_mouse() {
     let mut e = editor();
     assert_eq!(drag(&mut e, (60, 60), (60, 60)), Then::Picked);
     assert_eq!(e.picked, Some(Area { x: 50, y: 40, w: 300, h: 200 }));
+}
+
+fn two_monitors() -> (Editor, [Area; 2]) {
+    draw::start();
+    let monitors = [Area { x: 0, y: 0, w: 600, h: 700 }, Area { x: 600, y: 0, w: 400, h: 500 }];
+    let window = Area { x: 650, y: 40, w: 200, h: 200 };
+    (Editor::new(Canvas::new(1000, 700).unwrap(), vec![window, monitors[0], monitors[1]], (0, 0), 1.0).unwrap(), monitors)
+}
+
+#[test]
+fn ctrl_a_takes_the_monitor_that_was_clicked_last() {
+    let (mut e, [first, second]) = two_monitors();
+    e.moved((700, 100));
+    assert_eq!((e.typed('\u{1}'), e.picked), (Then::Picked, Some(first)));
+    drag(&mut e, (700, 100), (700, 100));
+    assert_ne!(e.picked, Some(second));
+    assert_eq!((e.typed('\u{1}'), e.picked), (Then::Picked, Some(second)));
+    assert_eq!(e.result().map(|r| (r.w, r.h)), Some((400, 500)));
+}
+
+#[test]
+fn ctrl_a_works_in_the_middle_of_a_drag_or_a_text() {
+    let (mut e, [first, _]) = two_monitors();
+    e.press((100, 100));
+    e.moved((200, 200));
+    e.typed('\u{1}');
+    e.release((300, 300));
+    assert_eq!(e.picked, Some(first));
+    push(&mut e, Button::Tool(Tool::Text));
+    e.press((100, 100));
+    "hi\u{1}".chars().for_each(|c| {
+        e.typed(c);
+    });
+    assert!(e.picked == Some(first) && matches!(&e.shapes[..], [Shape::Text(_, s, _)] if s == "hi"));
 }
 
 #[test]

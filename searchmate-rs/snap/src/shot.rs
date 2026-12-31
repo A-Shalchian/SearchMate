@@ -1,5 +1,5 @@
 use std::ptr::{null, null_mut};
-use windows_sys::Win32::Foundation::RECT;
+use windows_sys::Win32::Foundation::{HWND, RECT};
 use windows_sys::Win32::Graphics::Gdi::*;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
@@ -137,6 +137,12 @@ pub fn take(a: Area) -> Option<Canvas> {
     }
 }
 
+pub fn is_desktop(hwnd: HWND) -> bool {
+    let mut name = [0u16; 16];
+    let long = unsafe { GetClassNameW(hwnd, name.as_mut_ptr(), name.len() as i32) }.max(0) as usize;
+    ["Progman", "WorkerW"].contains(&&String::from_utf16_lossy(&name[..long])[..])
+}
+
 /// Windows from front to back, then the monitors, relative to `desktop`.
 pub fn targets(desktop: Area) -> Vec<Area> {
     let mut found: Vec<Area> = Vec::new();
@@ -150,9 +156,7 @@ pub fn targets(desktop: Area) -> Vec<Area> {
                 return 1;
             }
             // The desktop is one window over all screens. Without it a click there takes one screen.
-            let mut name = [0u16; 16];
-            let long = GetClassNameW(hwnd, name.as_mut_ptr(), name.len() as i32).max(0) as usize;
-            if ["Progman", "WorkerW"].contains(&&String::from_utf16_lossy(&name[..long])[..]) {
+            if is_desktop(hwnd) {
                 return 1;
             }
             let mut r = RECT::default();

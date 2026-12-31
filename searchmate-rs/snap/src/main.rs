@@ -56,9 +56,10 @@ fn alone(name: &str) -> bool {
 
 fn run() {
     let all = shot::desktop();
+    let pressed = last_pressed();
     let targets = shot::targets(all);
     let (Some(shot), Some(back)) = (shot::take(all), Canvas::new(all.w, all.h)) else { return };
-    let Some(editor) = Editor::new(shot, targets, scale_at_mouse()) else { return };
+    let Some(editor) = Editor::new(shot, targets, (pressed.x - all.x, pressed.y - all.y), scale_at(mouse())) else { return };
     OPEN.set(Some(Open { editor, back }));
     unsafe {
         let class = wide(CLASS);
@@ -88,10 +89,32 @@ fn run() {
     }
 }
 
-fn scale_at_mouse() -> f32 {
-    let (mut at, mut x, mut y) = (POINT::default(), 96, 96);
+fn mouse() -> POINT {
+    let mut at = POINT::default();
+    unsafe { GetCursorPos(&mut at) };
+    at
+}
+
+/// A click brings its window to the front, so the front window tells which monitor was clicked last.
+/// The desktop is one window over all monitors, so there only the mouse can tell.
+fn last_pressed() -> POINT {
     unsafe {
-        GetCursorPos(&mut at);
+        let front = GetForegroundWindow();
+        let mut r = RECT::default();
+        if IsWindowVisible(front) == 0 || IsIconic(front) != 0 || shot::is_desktop(front) || GetWindowRect(front, &mut r) == 0 || r.right <= r.left {
+            return mouse();
+        }
+        let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+        if GetMonitorInfoW(MonitorFromWindow(front, MONITOR_DEFAULTTONEAREST), &mut info) == 0 {
+            return mouse();
+        }
+        POINT { x: info.rcMonitor.left, y: info.rcMonitor.top }
+    }
+}
+
+fn scale_at(at: POINT) -> f32 {
+    let (mut x, mut y) = (96, 96);
+    unsafe {
         GetDpiForMonitor(MonitorFromPoint(at, MONITOR_DEFAULTTONEAREST), MDT_EFFECTIVE_DPI, &mut x, &mut y);
     }
     x as f32 / 96.0
@@ -105,7 +128,12 @@ fn act(hwnd: HWND, then: Then) {
             InvalidateRect(hwnd, null(), 0);
         },
         Then::Picked => {
-            OPEN.with_borrow_mut(|o| o.iter_mut().for_each(|o| o.editor.scale = scale_at_mouse()));
+            let all = shot::desktop();
+            OPEN.with_borrow_mut(|o| {
+                if let Some((e, a)) = o.as_mut().and_then(|o| o.editor.picked.map(|a| (&mut o.editor, a))) {
+                    e.scale = scale_at(POINT { x: all.x + a.x + a.w / 2, y: all.y + a.y + a.h / 2 });
+                }
+            });
             if let Some(picture) = result() {
                 copy(hwnd, &picture);
             }
