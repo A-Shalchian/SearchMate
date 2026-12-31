@@ -4896,7 +4896,7 @@ dependencies = [
 
 [[package]]
 name = "searchmate"
-version = "1.6.0"
+version = "1.5.2"
 dependencies = [
  "dirs",
  "embed-resource",
@@ -4911,7 +4911,7 @@ dependencies = [
 
 [[package]]
 name = "searchmate-core"
-version = "1.6.0"
+version = "1.5.2"
 dependencies = [
  "arboard",
  "blake3",
@@ -4937,7 +4937,7 @@ dependencies = [
 
 [[package]]
 name = "searchmate-egui"
-version = "1.6.0"
+version = "1.5.2"
 dependencies = [
  "eframe",
  "embed-resource",
@@ -4946,7 +4946,7 @@ dependencies = [
 
 [[package]]
 name = "searchmate-snap"
-version = "1.6.0"
+version = "1.5.2"
 dependencies = [
  "embed-resource",
  "windows-sys 0.101.0",
@@ -4954,7 +4954,7 @@ dependencies = [
 
 [[package]]
 name = "searchmate-tasks"
-version = "1.6.0"
+version = "1.5.2"
 dependencies = [
  "embed-resource",
  "windows-sys 0.101.0",

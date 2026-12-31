@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.6.0 (not released yet)
+## 1.5.2 (not released yet)
 
 SearchMate now has five more tools in the same install. A first screen asks which ones you want, and the settings have a switch for each.
 
