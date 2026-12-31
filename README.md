@@ -2,11 +2,13 @@
 
 # SearchMate
 
-Fast search and a file explorer for Windows, in one small app.
+Lighter tools for Windows in one small app: search, files, PDFs, photos, screenshots and tasks.
+
+Website: [searchmate.dev](https://searchmate.dev)
 
 Press `Ctrl+Space` anywhere, type a few letters and press Enter. Files, folders and apps show up as you type.
 
-**[Download SearchMate](https://github.com/A-Shalchian/SearchMate/releases/latest)** (7 MB, free, Windows 10 and 11, 64-bit)
+**[Download SearchMate](https://github.com/A-Shalchian/SearchMate/releases/latest)** (8 MB, free, Windows 10 and 11, 64-bit)
 
 ![The search bar with a preview of a file](assets/changelog/search-preview.png)
 
@@ -51,17 +53,18 @@ Light or dark, six colors, four text sizes, and a see-through window if you like
 
 ![The settings](assets/changelog/settings.png)
 
-## Coming in the next version
+## More tools
 
-These are done and being tested. They are not in the download yet.
+The first screen asks which ones you want. The settings have a switch for each.
 
-- A first screen where you pick the tools you want
-- Screenshots with one key
+- Screenshots with `F9`: click a window or draw a box, add arrows and text, then copy or save
 - A photo viewer
 - A PDF viewer that can sign, change text and save as Word
 - A small task manager
 - `Space` previews on the desktop
 - A faster "Open with"
+
+![A screenshot with an arrow and a box drawn on it](assets/changelog/screenshots.png)
 
 The [changelog](CHANGELOG.md) says what each version has.
 
