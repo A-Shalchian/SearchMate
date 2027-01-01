@@ -1,6 +1,8 @@
 //! What is known about the computer: its parts, and how busy they are.
 
-use crate::list::{self, rate, size};
+use crate::hardware::{Board, Stick};
+use crate::list::{self, rate};
+pub use crate::list::size;
 use crate::program::{Line, duration, line, text, text_at};
 use crate::wide;
 use std::collections::HashMap;
@@ -141,7 +143,7 @@ pub fn busiest_engines(values: &[(String, f64)]) -> (f32, HashMap<u32, f32>) {
     (engines.values().fold(0.0, |a: f64, b| a.max(*b)).min(100.0) as f32, programs)
 }
 
-fn registry(key: &str, name: &str) -> Vec<u8> {
+pub fn registry(key: &str, name: &str) -> Vec<u8> {
     let mut data = vec![0u8; 1024];
     let mut len = data.len() as u32;
     let result = unsafe { RegGetValueW(HKEY_LOCAL_MACHINE, wide(key).as_ptr(), wide(name).as_ptr(), RRF_RT_ANY, null_mut(), data.as_mut_ptr().cast(), &mut len) };
@@ -158,16 +160,37 @@ fn registry_number(key: &str, name: &str) -> u64 {
     registry(key, name).iter().take(8).rev().fold(0, |n, b| n << 8 | *b as u64)
 }
 
+fn value<'a>(lines: &'a [Line], label: &str) -> &'a str {
+    lines.iter().find(|l| l.0 == label).map_or("", |l| &l.1)
+}
+
 /// The parts of the computer, which do not change while it runs.
 pub struct Parts {
-    system: Vec<Line>,
-    processor: Vec<Line>,
+    pub system: Vec<Line>,
+    pub processor: Vec<Line>,
     memory: Vec<Line>,
-    graphics: Vec<(String, Vec<Line>)>,
+    pub graphics: Vec<(String, Vec<Line>)>,
     mhz: u64,
 }
 
 impl Parts {
+    pub fn processor_name(&self) -> &str {
+        value(&self.processor, "Name")
+    }
+
+    pub fn maker(&self) -> &str {
+        value(&self.system, "Maker")
+    }
+
+    /// Lenovo has the name that people know here, and a code as the model.
+    pub fn family(&self) -> &str {
+        value(&self.system, "Family")
+    }
+
+    pub fn model(&self) -> &str {
+        value(&self.system, "Model")
+    }
+
     pub fn read() -> Parts {
         const WINDOWS: &str = "SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion";
         const BOARD: &str = "HARDWARE\\DESCRIPTION\\System\\BIOS";
@@ -193,6 +216,7 @@ impl Parts {
         Parts {
             system: known(vec![
                 line("Maker", registry_text(BOARD, "SystemManufacturer")),
+                line("Family", registry_text(BOARD, "SystemFamily")),
                 line("Model", registry_text(BOARD, "SystemProductName")),
                 line("Main board", registry_text(BOARD, "BaseBoardProduct")),
                 line("BIOS", registry_text(BOARD, "BIOSVersion")),
@@ -204,7 +228,7 @@ impl Parts {
                 line("Threads at once", unsafe { GetActiveProcessorCount(u16::MAX) }.to_string()),
                 line("Normal speed", ghz(mhz as f64)),
             ],
-            memory: memory_sticks(&firmware()),
+            memory: Board::read(&firmware()).sticks.iter().map(Stick::line).collect(),
             graphics,
             mhz,
         }
@@ -232,52 +256,13 @@ fn cores() -> usize {
     }
 }
 
-fn firmware() -> Vec<u8> {
+pub fn firmware() -> Vec<u8> {
     unsafe {
         let len = GetSystemFirmwareTable(RSMB, 0, null_mut(), 0);
         let mut data = vec![0u8; len as usize];
         GetSystemFirmwareTable(RSMB, 0, data.as_mut_ptr(), len);
         data
     }
-}
-
-/// Reads the memory sticks from the table that the main board keeps (SMBIOS, entries of type 17).
-pub fn memory_sticks(table: &[u8]) -> Vec<Line> {
-    const HEADER: usize = 8;
-    let mut lines = Vec::new();
-    let mut rest = table.get(HEADER..).unwrap_or_default();
-    while let [kind, len, ..] = *rest {
-        let Some((entry, after)) = rest.split_at_checked(len as usize).filter(|_| len >= 4) else { break };
-        let end = after.windows(2).position(|w| w == [0, 0]).map_or(after.len(), |i| i + 2);
-        let texts: Vec<_> = after[..end].split(|&b| b == 0).map(|t| String::from_utf8_lossy(t).trim().to_owned()).collect();
-        rest = &after[end..];
-        if kind != 17 {
-            continue;
-        }
-        let number = |at: usize| entry.get(at..at + 2).map_or(0, |b| u16::from_le_bytes([b[0], b[1]]));
-        let words = |at: usize| entry.get(at).and_then(|&i| texts.get((i as usize).checked_sub(1)?)).cloned().unwrap_or_default();
-        let bytes = match number(0x0C) {
-            0 | 0xFFFF => {
-                lines.push(line(&words(0x10), "Empty"));
-                continue;
-            }
-            0x7FFF => entry.get(0x1C..0x20).map_or(0, |b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as u64) << 20,
-            n if n & 0x8000 != 0 => ((n & 0x7FFF) as u64) << 10,
-            n => (n as u64) << 20,
-        };
-        let kind = match entry.get(0x12) {
-            Some(24) => "DDR3",
-            Some(26) => "DDR4",
-            Some(30) => "LPDDR4",
-            Some(34) => "DDR5",
-            Some(35) => "LPDDR5",
-            _ => "",
-        };
-        let speed = [number(0x20), number(0x15)].into_iter().find(|&s| s != 0).map_or(String::new(), |s| format!("{s} MT/s"));
-        let what = [size(bytes), kind.into(), speed, words(0x17), words(0x1A)];
-        lines.push(line(&words(0x10), what.into_iter().filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" ")));
-    }
-    lines
 }
 
 #[derive(Default)]

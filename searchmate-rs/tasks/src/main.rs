@@ -1,6 +1,8 @@
 #![windows_subsystem = "windows"]
 
 mod computer;
+mod hardware;
+mod limits;
 mod list;
 mod program;
 mod takeover;
@@ -8,6 +10,7 @@ mod takeover;
 mod tests;
 
 use computer::Computer;
+use hardware::Hardware;
 use list::{Ended, Row, Sampler, Sort};
 use program::{About, Line};
 use std::cell::RefCell;
@@ -36,6 +39,9 @@ const PLACE: i32 = 4;
 const FACTS: i32 = 5;
 const COMPUTER: i32 = 6;
 const COPY: i32 = 7;
+const TASKS: i32 = 8;
+const PARTS: i32 = 9;
+const ONLINE: i32 = 10;
 const EVERY_MS: u32 = 1000;
 /// `SS_RIGHT | SS_CENTERIMAGE`, which the windows-sys crate does not have.
 const RIGHT_AND_MIDDLE: u32 = 0x202;
@@ -47,6 +53,8 @@ const COME: u32 = WM_APP + 1;
 const PICTURE: u32 = WM_APP + 2;
 /// `l` is an `About` in a box.
 const KNOWN: u32 = WM_APP + 3;
+/// `l` is a `Hardware` in a box.
+const HARDWARE: u32 = WM_APP + 4;
 /// Opens a second window, while the first one is still closing.
 const AGAIN: &str = "--again";
 const BACK: [u32; 2] = [0x00ffffff, 0x001e1c1c];
@@ -63,6 +71,11 @@ struct State {
     total: HWND,
     facts: HWND,
     computer: HWND,
+    tabs: [HWND; 2],
+    online: HWND,
+    /// The tab with the parts of the computer is open.
+    on_parts: bool,
+    hardware: Option<Hardware>,
     font: HFONT,
     bold: HFONT,
     back: HBRUSH,
@@ -153,7 +166,7 @@ fn main() {
         GetWindowRect(window, &mut now);
         let mut screen = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
         GetMonitorInfoW(MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST), &mut screen);
-        let [x, y, wide, tall] = fit([now.left, now.top, px(1020), px(660)], screen.rcWork);
+        let [x, y, wide, tall] = fit([now.left, now.top, px(1020), px(700)], screen.rcWork);
         SetWindowPos(window, null_mut(), x, y, wide, tall, SWP_NOZORDER | SWP_NOACTIVATE);
         ChangeWindowMessageFilterEx(window, COME, MSGFLT_ALLOW, null_mut());
         ShowWindow(window, SW_SHOWNORMAL);
@@ -197,11 +210,14 @@ fn shortcut(msg: &MSG) -> bool {
     if msg.message != WM_KEYDOWN {
         return false;
     }
-    let Some((window, find, list, facts)) = STATE.with_borrow(|s| s.as_ref().map(|s| (s.window, s.find, s.list, s.facts))) else { return false };
+    let Some((window, find, list, facts, on_parts)) = STATE.with_borrow(|s| s.as_ref().map(|s| (s.window, s.find, s.list, s.facts, s.on_parts))) else { return false };
     let ctrl = unsafe { GetKeyState(VK_CONTROL as i32) } < 0;
     unsafe {
         match msg.wParam as u16 {
+            VK_TAB if ctrl => open_tab(!on_parts),
+            VK_ESCAPE if on_parts => open_tab(false),
             VK_F if ctrl => {
+                open_tab(false);
                 SetFocus(find);
                 SendMessageW(find, EM_SETSEL, 0, -1);
             }
@@ -224,7 +240,10 @@ fn create(window: HWND) {
             let (class, text) = (wide(class), wide(text));
             CreateWindowExW(0, class.as_ptr(), text.as_ptr(), WS_CHILD | WS_VISIBLE | style, 0, 0, 0, 0, window, id as isize as HMENU, module, null())
         };
-        let find = child("EDIT", "", WS_TABSTOP | ES_AUTOHSCROLL as u32, FIND);
+        let tab = |text, style, id| child("BUTTON", text, style | (BS_AUTORADIOBUTTON | BS_PUSHLIKE) as u32, id);
+        let tabs = [tab("Programs", WS_TABSTOP | WS_GROUP, TASKS), tab("My computer", 0, PARTS)];
+        SendMessageW(tabs[0], BM_SETCHECK, BST_CHECKED as WPARAM, 0);
+        let find = child("EDIT", "", WS_GROUP | WS_TABSTOP | ES_AUTOHSCROLL as u32, FIND);
         SendMessageW(find, EM_SETCUEBANNER, 1, wide("Find a program").as_ptr() as LPARAM);
         let total = child("STATIC", "", RIGHT_AND_MIDDLE, 0);
         let style = LVS_REPORT | LVS_OWNERDATA | LVS_SHOWSELALWAYS | LVS_SINGLESEL | LVS_SHAREIMAGELISTS;
@@ -232,6 +251,7 @@ fn create(window: HWND) {
         let facts = child("SysListView32", "Details", WS_TABSTOP | LVS_REPORT | LVS_OWNERDATA | LVS_SINGLESEL | LVS_NOCOLUMNHEADER, FACTS);
         let computer = child("BUTTON", "Show this computer", WS_TABSTOP, COMPUTER);
         let end = child("BUTTON", "End program", WS_TABSTOP, END);
+        let online = child("BUTTON", "Look up online", WS_TABSTOP, ONLINE);
         for (list, names) in [(list, &["Name", "CPU", "Memory", "Graphics", "Read and write"][..]), (facts, &["", ""])] {
             SendMessageW(list, LVM_SETEXTENDEDLISTVIEWSTYLE, 0, (LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER) as LPARAM);
             for (i, name) in names.iter().enumerate() {
@@ -258,6 +278,10 @@ fn create(window: HWND) {
             total,
             facts,
             computer,
+            tabs,
+            online,
+            on_parts: false,
+            hardware: None,
             font: null_mut(),
             bold: null_mut(),
             back: CreateSolidBrush(BACK[dark as usize]),
@@ -290,7 +314,7 @@ fn paint_colors() {
         let on = s.dark as i32;
         unsafe {
             DwmSetWindowAttribute(s.window, DWMWA_USE_IMMERSIVE_DARK_MODE as u32, (&raw const on).cast(), 4);
-            for control in [s.list, s.facts, s.computer, s.end, s.find] {
+            for control in [s.list, s.facts, s.computer, s.end, s.find, s.online, s.tabs[0], s.tabs[1]] {
                 SetWindowTheme(control, wide(if s.dark { "DarkMode_Explorer" } else { "Explorer" }).as_ptr(), null());
             }
             let header = SendMessageW(s.list, LVM_GETHEADER, 0, 0) as HWND;
@@ -324,8 +348,9 @@ unsafe extern "system" fn list_proc(hwnd: HWND, message: u32, w: WPARAM, l: LPAR
 }
 
 fn layout(window: HWND) {
-    let Some((find, list, end, total, facts, computer, old)) =
-        STATE.with_borrow(|s| s.as_ref().map(|s| (s.find, s.list, s.end, s.total, s.facts, s.computer, [s.font, s.bold]))) else { return };
+    let Some((find, list, end, total, facts, computer, online, tabs, on_parts, old)) = STATE.with_borrow(|s| {
+        s.as_ref().map(|s| (s.find, s.list, s.end, s.total, s.facts, s.computer, s.online, s.tabs, s.on_parts, [s.font, s.bold]))
+    }) else { return };
     unsafe {
         let mut r = RECT::default();
         GetClientRect(window, &mut r);
@@ -333,7 +358,7 @@ fn layout(window: HWND) {
         let px = |n: i32| (n as f32 * scale).round() as i32;
         let font = |weight| CreateFontW(-px(14), 0, 0, 0, weight, 0, 0, 0, DEFAULT_CHARSET as _, 0, 0, CLEARTYPE_QUALITY as _, 0, wide("Segoe UI Variable Text").as_ptr());
         let (font, bold) = (font(400), font(700));
-        for control in [find, list, end, total, facts, computer] {
+        for control in [find, list, end, total, facts, computer, online, tabs[0], tabs[1]] {
             SendMessageW(control, WM_SETFONT, font as WPARAM, 1);
         }
         for old in old {
@@ -344,14 +369,28 @@ fn layout(window: HWND) {
             (s.font, s.bold) = (font, bold);
         });
         let (pad, line, w, h) = (px(12), px(28), r.right, r.bottom);
-        MoveWindow(find, pad + px(6), pad + px(4), px(220), line - px(8), 1);
-        MoveWindow(total, pad + px(240), pad, (w - px(240) - pad * 2).max(0), line, 1);
-        let panel = if w > px(800) { (w * 2 / 5).min(px(480)) } else { 0 };
-        let (top, tall, left) = (pad * 2 + line, (h - pad * 4 - line * 2).max(0), w - panel);
+        for (i, tab) in tabs.into_iter().enumerate() {
+            MoveWindow(tab, pad + px(124) * i as i32, pad, px(120), line, 1);
+        }
+        for control in [find, total, list, computer, end] {
+            ShowWindow(control, if on_parts { SW_HIDE } else { SW_SHOWNA });
+        }
+        ShowWindow(online, if on_parts { SW_SHOWNA } else { SW_HIDE });
+        let second = pad * 2 + line;
+        MoveWindow(find, pad + px(6), second + px(4), px(220), line - px(8), 1);
+        MoveWindow(total, pad + px(240), second, (w - px(240) - pad * 2).max(0), line, 1);
+        let panel = match w {
+            _ if on_parts => w,
+            _ if w > px(800) => (w * 2 / 5).min(px(480)),
+            _ => 0,
+        };
+        let top = if on_parts { second } else { second + pad + line };
+        let (tall, left) = ((h - top - pad * 2 - line).max(0), w - panel);
         MoveWindow(list, 0, top, left, tall, 1);
         MoveWindow(facts, left + pad, top, (panel - pad).max(0), tall, 1);
         ShowWindow(facts, if panel > 0 { SW_SHOWNA } else { SW_HIDE });
         MoveWindow(computer, w - pad * 2 - px(280), h - pad - line, px(160), line, 1);
+        MoveWindow(online, w - pad - px(140), h - pad - line, px(140), line, 1);
         MoveWindow(end, w - pad - px(120), h - pad - line, px(120), line, 1);
         let bar = GetSystemMetrics(SM_CXVSCROLL);
         for (i, width) in [(left - px(360) - bar).max(px(120)), px(70), px(90), px(80), px(120)].into_iter().enumerate() {
@@ -411,13 +450,51 @@ fn refresh(sample: bool) {
     show_facts();
 }
 
+fn open_tab(on_parts: bool) {
+    let Some((window, tabs, before, is_known, next)) = STATE.with_borrow_mut(|s| {
+        let s = s.as_mut()?;
+        let before = std::mem::replace(&mut s.on_parts, on_parts);
+        Some((s.window, s.tabs, before, s.hardware.is_some(), if on_parts { s.facts } else { s.list }))
+    }) else { return };
+    if before == on_parts {
+        return;
+    }
+    unsafe {
+        for (i, tab) in tabs.into_iter().enumerate() {
+            let chosen = (i == 1) == on_parts;
+            SendMessageW(tab, BM_SETCHECK, if chosen { BST_CHECKED } else { BST_UNCHECKED } as WPARAM, 0);
+            let style = GetWindowLongW(tab, GWL_STYLE) & !(WS_TABSTOP as i32);
+            SetWindowLongW(tab, GWL_STYLE, style | if chosen { WS_TABSTOP as i32 } else { 0 });
+        }
+        if on_parts && !is_known {
+            let window = window as isize;
+            std::thread::spawn(move || tell(window, HARDWARE, 0, Hardware::read()));
+        }
+        layout(window);
+        if !tabs.contains(&GetFocus()) {
+            SetFocus(next);
+        }
+    }
+    if !on_parts {
+        refresh(true);
+    }
+}
+
+/// Opens the search page with the name of this computer, for what its main board does not say.
+fn look_up_online() {
+    let Some(words) = STATE.with_borrow(|s| s.as_ref()?.hardware.as_ref().map(|h| h.search.clone())) else { return };
+    let address = wide(&format!("https://www.google.com/search?q={}", hardware::for_address(&words)));
+    unsafe { ShellExecuteW(null_mut(), null(), address.as_ptr(), null(), null(), SW_SHOWNORMAL) };
+}
+
 /// Fills the panel with what is known about the selected program, or else about the computer.
 fn show_facts() {
-    let row = selected();
+    let on_parts = STATE.with_borrow(|s| s.as_ref().is_some_and(|s| s.on_parts));
+    let row = selected().filter(|_| !on_parts);
     let Some((facts, computer, end, font, list)) = STATE.with_borrow(|s| s.as_ref().map(|s| (s.facts, s.computer, s.end, s.font, s.list))) else { return };
     unsafe {
         for button in [computer, end] {
-            if IsWindowEnabled(button) != row.is_some() as i32 {
+            if !on_parts && IsWindowEnabled(button) != row.is_some() as i32 {
                 if GetFocus() == button {
                     SetFocus(list);
                 }
@@ -434,6 +511,7 @@ fn show_facts() {
             let main = row.as_ref().and_then(|row| program::main_process(row, &s.last));
             let title = s.whole.first().cloned();
             s.whole = match (&row, main) {
+                _ if on_parts => s.hardware.as_ref().map_or_else(|| vec![program::line("Reading the parts...", "")], |h| h.lines.clone()),
                 (Some(row), Some(main)) => {
                     let about = match s.about.take() {
                         Some(about) if about.process == (main.pid, main.started) => about,
@@ -721,7 +799,7 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
             WM_TIMER => {
                 let seen = IsIconic(hwnd) == 0;
                 computer::WATCHED.store(seen, std::sync::atomic::Ordering::SeqCst);
-                if seen {
+                if seen && !STATE.with_borrow(|s| s.as_ref().is_some_and(|s| s.on_parts)) {
                     refresh(true);
                 }
             }
@@ -774,6 +852,11 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
                 });
                 show_facts();
             }
+            HARDWARE => {
+                let hardware: Hardware = taken(l);
+                STATE.with_borrow_mut(|s| s.as_mut().map(|s| s.hardware = Some(hardware)));
+                show_facts();
+            }
             COME => {
                 if IsIconic(hwnd) != 0 {
                     ShowWindow(hwnd, SW_RESTORE);
@@ -787,6 +870,9 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
                 (PLACE, _) => show_in_folder(hwnd),
                 (COMPUTER, _) => show_computer(),
                 (COPY, _) => copy_facts(hwnd),
+                (TASKS, BN_CLICKED) => open_tab(false),
+                (PARTS, BN_CLICKED) => open_tab(true),
+                (ONLINE, _) => look_up_online(),
                 _ => {}
             },
             WM_NOTIFY => {
@@ -825,13 +911,15 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
                 }
             }
             WM_ERASEBKGND => {
-                if let Some((back, field)) = STATE.with_borrow(|s| s.as_ref().map(|s| (s.back, s.field))) {
+                if let Some((back, field, on_parts)) = STATE.with_borrow(|s| s.as_ref().map(|s| (s.back, s.field, s.on_parts))) {
                     let mut r = RECT::default();
                     GetClientRect(hwnd, &mut r);
                     FillRect(w as HDC, &r, back);
                     let px = |n: i32| n * GetDpiForWindow(hwnd) as i32 / 96;
-                    let search = RECT { left: px(12), top: px(12), right: px(244), bottom: px(40) };
-                    FillRect(w as HDC, &search, field);
+                    let search = RECT { left: px(12), top: px(52), right: px(244), bottom: px(80) };
+                    if !on_parts {
+                        FillRect(w as HDC, &search, field);
+                    }
                 }
                 return 1;
             }

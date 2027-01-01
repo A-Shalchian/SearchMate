@@ -1,4 +1,6 @@
 use crate::computer::*;
+use crate::hardware::*;
+use crate::limits;
 use crate::list::*;
 use crate::program::*;
 use std::process::{Command, Stdio};
@@ -104,8 +106,10 @@ fn reads_memory_sticks() {
     table.extend(&stick);
     table.extend(b"DIMM 1\0Maker\0\0");
     table.extend([17, 200, 0]);
-    assert_eq!(memory_sticks(&table), [line("DIMM 1", "16.0 GB DDR5 5600 MT/s Maker")]);
-    assert!(memory_sticks(&[]).is_empty());
+    let board = Board::read(&table);
+    assert_eq!(board.sticks.iter().map(Stick::line).collect::<Vec<_>>(), [line("DIMM 1", "16.0 GB DDR5 5600 MT/s Maker")]);
+    assert_eq!(board.most, 0);
+    assert_eq!(Board::read(&[]), Board::default());
 }
 
 #[test]
@@ -155,4 +159,168 @@ fn windows_gets_back_what_it_started_before() {
     put_back(HKEY_CURRENT_USER, &key).unwrap();
     assert_eq!((now().unwrap().as_str(), read(HKEY_CURRENT_USER, &key, "BeforeSearchMate")), ("other.exe", None));
     unsafe { RegDeleteTreeW(HKEY_CURRENT_USER, crate::wide(&key).as_ptr()) };
+}
+
+const GB: u64 = 1 << 30;
+
+fn stick(gb: u64, kind: u8, form: u8) -> Stick {
+    Stick { bytes: gb * GB, kind, form, speed: 3200, ..Stick::default() }
+}
+
+fn laptop(processor: &str, most: u64, sticks: &[Stick]) -> Found {
+    let board = Board { chassis: 10, most: most * GB, sticks: sticks.to_vec(), ..Board::default() };
+    Found { board, processor: processor.into(), is_portable: true, drives: vec![Drive { bus: 17, bytes: 1, ..Drive::default() }], ..Found::default() }
+}
+
+const DDR4: u8 = 0x1A;
+const DDR5: u8 = 0x22;
+const LPDDR5: u8 = 0x23;
+const SO_DIMM: u8 = 0x0D;
+const CHIPS: u8 = 0x0B;
+
+#[test]
+fn reads_what_the_main_board_takes() {
+    let mut table = vec![0; 8];
+    table.extend([3, 6, 0, 0, 0, 0x80 | 10, 0, 0]);
+    let board = [0x10, 0x17, 0x3B, 0, 3, 3, 3, 0, 0, 0, 4, 0xFE, 0xFF, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    table.extend(board);
+    table.extend([0, 0]);
+    let mut other = board;
+    (other[2], other[5]) = (0x3C, 5);
+    table.extend(other);
+    table.extend([0, 0]);
+    for (array, at) in [(0x3B, 0), (0x3C, 0), (0x3B, 0)] {
+        let mut stick = [0u8; 0x15];
+        (stick[0], stick[1], stick[4], stick[0x0D]) = (17, 0x15, array, 0x20 + at);
+        table.extend(stick);
+        table.extend([0, 0]);
+    }
+    table.extend([9, 8, 0, 0, 0, 0xB6, 0, 3, 0, 0]);
+    let board = Board::read(&table);
+    assert_eq!((board.chassis, board.most, board.sticks.len()), (10, 64 * GB, 2), "the memory of another part of the computer does not count");
+    assert_eq!(board.slots, [(0xB6, true)]);
+
+    let mut big = vec![0; 8];
+    let mut array = [0u8; 0x17];
+    (array[0], array[1], array[5], array[10]) = (16, 0x17, 3, 0x80);
+    array[0x0F..].copy_from_slice(&(4096 * GB).to_le_bytes());
+    big.extend(array);
+    big.extend([0, 0]);
+    assert_eq!(Board::read(&big).most, 4096 * GB);
+}
+
+#[test]
+fn says_how_much_memory_fits() {
+    let says = |found: &Found| {
+        let lines = advice(found);
+        [value(&lines, "Memory"), value(&lines, "Sizes that fit"), value(&lines, "Places for sticks")].map(str::to_owned)
+    };
+    let i7 = "12th Gen Intel(R) Core(TM) i7-12700H";
+    let mine = [stick(8, DDR4, SO_DIMM), stick(8, DDR4, SO_DIMM)];
+    let full = "2, all full, so old sticks have to come out";
+    assert_eq!(says(&laptop(i7, 64, &mine)), ["Yes, up to 64 GB. You have 16 GB now.", "32 GB (2 x 16 GB), 64 GB (2 x 32 GB)", full]);
+    assert_eq!(says(&laptop(i7, 32, &mine))[1], "32 GB (2 x 16 GB)", "the smaller of the two counts");
+    assert_eq!(says(&laptop(i7, 128, &mine))[1], "32 GB (2 x 16 GB), 64 GB (2 x 32 GB)");
+    assert_eq!(says(&laptop("Unknown", 0, &mine))[0], "Yes, but the main board does not say how much. You have 16 GB.");
+    assert_eq!(says(&laptop("Unknown", 1024, &mine))[0], "Yes, up to 64 GB. You have 16 GB now.", "no shop has bigger sticks");
+    assert_eq!(says(&laptop(i7, 16, &mine))[0], "No need. 16 GB is the most it takes.");
+    assert_eq!(says(&laptop(i7, 8, &mine))[0], "Yes, up to 64 GB. You have 16 GB now.", "a board that takes less than it has is wrong");
+    let half = [stick(8, DDR4, CHIPS), stick(0, 0, 0)];
+    assert_eq!(says(&laptop(i7, 40, &half)), ["Yes, up to 40 GB. You have 8 GB now.", "12 GB (soldered + 1 x 4 GB), 16 GB (soldered + 1 x 8 GB), 24 GB (soldered + 1 x 16 GB), 40 GB (soldered + 1 x 32 GB)", "1, 1 free"]);
+    let ultra = "Intel(R) Core(TM) Ultra 7 155H";
+    assert_eq!(says(&laptop(ultra, 96, &[stick(16, DDR5, SO_DIMM), stick(0, 0, 0)]))[1], "32 GB (2 x 16 GB), 48 GB (2 x 24 GB), 64 GB (2 x 32 GB), 96 GB (2 x 48 GB)");
+    for form in [CHIPS, SO_DIMM] {
+        let chips = [stick(8, LPDDR5, form), stick(8, LPDDR5, form), stick(0, 0, 0)];
+        assert_eq!(says(&laptop(ultra, 96, &chips))[0], "No. The 16 GB are soldered to the main board.");
+    }
+    assert_eq!(says(&laptop(i7, 64, &[]))[0], "The main board does not say.");
+}
+
+#[test]
+fn says_what_else_can_change() {
+    let mut found = laptop("Intel(R) Core(TM) i5-7200U CPU @ 2.50GHz", 32, &[stick(8, DDR4, SO_DIMM)]);
+    found.drives = vec![Drive { bus: 11, spins: Some(true), bytes: 1, ..Drive::default() }, Drive { bus: 7, spins: Some(false), bytes: 1, ..Drive::default() }];
+    found.battery = Some(Battery { new: 50_000, now: 20_000, ..Battery::default() });
+    let lines = advice(&found);
+    assert!(value(&lines, "Graphics").starts_with("No") && value(&lines, "Processor").starts_with("No"));
+    assert!(value(&lines, "Battery").contains("40%"));
+    assert!(value(&lines, "Made for Windows 11").starts_with("No"));
+    let from = lines.iter().position(|l| l.0 == "Worth changing").unwrap();
+    assert_eq!(lines[from..].len(), 4, "{lines:?}");
+
+    let mut full = laptop("12th Gen Intel(R) Core(TM) i7-12700H", 64, &[stick(16, DDR4, SO_DIMM)]);
+    assert_eq!(value(&advice(&full), "Worth changing"), "Nothing has to be changed.");
+    full.memory_used = 83;
+    assert!(value(&advice(&full), "Worth changing").contains("83%"));
+
+    found.is_portable = false;
+    (found.board.chassis, found.board.socket, found.board.slots) = (3, 0x31, vec![(0xB6, false)]);
+    let lines = advice(&found);
+    assert!(value(&lines, "Graphics").starts_with("Yes") && value(&lines, "Processor").contains("AM4"));
+    found.drives = vec![Drive { bus: 13, bytes: 1, ..Drive::default() }];
+    assert!(value(&advice(&found), "Drive").starts_with("No"));
+    found.is_virtual = true;
+    assert_eq!(advice(&found).len(), 2);
+}
+
+#[test]
+fn knows_the_processors() {
+    let gb = |name: &str| limits::of(name).map(|l| (l.gb, l.year, l.eleven));
+    for (name, limit) in [
+        ("12th Gen Intel(R) Core(TM) i7-12700H", (64, 2022, true)),
+        ("12th Gen Intel(R) Core(TM) i7-12800HX", (128, 2022, true)),
+        ("12th Gen Intel(R) Core(TM) i5-1235U", (64, 2022, true)),
+        ("12th Gen Intel(R) Core(TM) i5-12400F", (128, 2021, true)),
+        ("Intel(R) Core(TM) i7-8550U CPU @ 1.80GHz", (32, 2017, true)),
+        ("Intel(R) Core(TM) i7-8565U CPU @ 1.80GHz", (64, 2018, true)),
+        ("Intel(R) Core(TM) i7-4770K CPU @ 3.50GHz", (32, 2013, false)),
+        ("Intel(R) Core(TM) i5-1035G1 CPU @ 1.00GHz", (64, 2019, true)),
+        ("11th Gen Intel(R) Core(TM) i7-11370H @ 3.30GHz", (64, 2021, true)),
+        ("11th Gen Intel(R) Core(TM) i7-11800H @ 2.30GHz", (128, 2021, true)),
+        ("Intel(R) Core(TM) Ultra 7 155H", (96, 2023, true)),
+        ("Intel(R) Core(TM) Ultra 7 258V", (32, 2024, true)),
+        ("Intel(R) Core(TM) Ultra 9 285K", (256, 2024, true)),
+        ("Intel(R) Core(TM) 7 150U", (96, 2024, true)),
+        ("Intel(R) N100", (16, 2023, true)),
+        ("Intel(R) Celeron(R) CPU  N3060  @ 1.60GHz", (8, 2013, false)),
+        ("Intel(R) Celeron(R) N4020 CPU @ 1.10GHz", (8, 2017, true)),
+        ("AMD Ryzen 5 PRO 5675U with Radeon Graphics", (64, 2022, true)),
+        ("AMD Ryzen 7 5800H with Radeon Graphics", (0, 2021, true)),
+        ("AMD Ryzen 5 5600X 6-Core Processor", (128, 2020, true)),
+        ("AMD Ryzen 7 7735HS with Radeon Graphics", (64, 2023, true)),
+        ("AMD Ryzen 7 7840HS w/ Radeon 780M Graphics", (256, 2023, true)),
+        ("AMD Ryzen 9 7945HX with Radeon Graphics", (64, 2023, true)),
+        ("AMD Ryzen 7 7800X3D 8-Core Processor", (128, 2022, true)),
+        ("AMD Ryzen AI 9 HX 370 w/ Radeon 890M", (256, 2024, true)),
+        ("AMD RYZEN AI MAX+ 395 w/ Radeon 8060S", (128, 2025, true)),
+        ("AMD Ryzen 5 2500U with Radeon Vega Mobile Gfx", (0, 2017, false)),
+        ("Snapdragon(R) X Elite - X1E80100 - Qualcomm(R) Oryon(TM) CPU", (64, 2024, true)),
+    ] {
+        assert_eq!(gb(name), Some(limit), "{name}");
+    }
+    assert_eq!(gb("Intel(R) Core(TM) i7-12700TE"), None);
+    let list = include_str!("limits.txt");
+    assert_eq!(limits::rows(list).count(), list.lines().filter(|l| !l.starts_with('#')).count(), "each line can be read");
+}
+
+#[test]
+fn reads_the_name_of_a_screen() {
+    let mut data = vec![0u8; 128];
+    (data[21], data[22], data[75]) = (34, 19, 0xFC);
+    data[77..82].copy_from_slice(b"Dell\n");
+    let (name, inches) = about_screen(&data);
+    assert_eq!((name.as_str(), inches.map(f64::round)), ("Dell", Some(15.0)));
+    (data[66], data[67], data[68]) = (88, 194, 0x10);
+    assert_eq!(about_screen(&data).1.map(|i| (i * 10.0).round()), Some(155.0));
+    assert_eq!(about_screen(&[]), (String::new(), None));
+}
+
+#[test]
+fn tells_about_the_parts() {
+    let hardware = Hardware::read();
+    for line in &hardware.lines {
+        println!("{:22} {}", line.0, line.1);
+    }
+    assert!(hardware.lines.iter().any(|l| l.0 == "Size"));
+    assert_eq!(for_address("A b&c"), "A%20b%26c");
 }

@@ -1,0 +1,93 @@
+# The most memory in GB, the year, whether Windows 11 supports it, and the names.
+# A # is a digit. [A|B] is one of these endings. The first line that fits counts.
+# 0 GB means that the maker does not say it.
+# From the product pages on intel.com, amd.com and qualcomm.com and Microsoft's lists for Windows 11, read on 2027-01-01.
+16 2013 no : i#-4###[U|Y]
+32 2013 no : i#-4###[M|MQ|HQ]
+16 2015 no : i#-5###U
+32 2015 no : i#-5###[HQ|C]
+16 2015 no : m#-6Y##, m#-7Y##, i#-7Y##
+32 2015 no : i#-6###U
+64 2015 no : i#-6###[H|HQ|HK]
+32 2016 no : i#-7###U
+64 2017 no : i#-7###[H|HQ|HK]
+32 2017 yes : i3-8130U, i5-8250U, i5-8350U, i7-8550U, i7-8650U, i5-82#9U, i7-8559U
+64 2018 yes : i3-8145U, i5-8265U, i5-8365U, i7-8565U, i7-8665U
+16 2018 yes : m3-8###Y, i#-8###Y
+64 2018 yes : i#-8###[H|HK|G|B]
+128 2019 yes : i#-9###[H|HF|HK]
+64 2019 yes : i#-10###U, i3-1005G1, i5-1035G#, i7-1065G7
+16 2019 yes : i#-10###Y
+128 2020 yes : i#-10###[H|HK]
+32 2020 yes : i3-1110G4, i3-1120G4, i5-1130G7, i5-1140G7, i7-1160G7, i7-1180G7
+64 2020 yes : i#-11##G#
+64 2021 yes : i5-11300H, i5-11320H, i7-11370H, i7-11375H, i7-11390H
+128 2021 yes : i#-11###[H|HK]
+64 2022 yes : i#-12##[U|P], i#-12###[H|HK]
+128 2022 yes : i#-12###HX
+96 2023 yes : i#-13##[U|P], i#-13###[H|HK]
+192 2023 yes : i#-13###HX, i#-14###HX
+64 2023 yes : Ultra 5 134U, Ultra 7 164U
+96 2023 yes : Ultra # 1##H, Ultra # 1#5U
+16 2024 yes : Ultra # 2#6V
+32 2024 yes : Ultra # 2#8V
+128 2025 yes : Ultra # 2##[U|H]
+256 2025 yes : Ultra # 2##HX
+96 2026 yes : Ultra X# 3##H, Ultra 5 338H
+128 2026 yes : Ultra # 3##, Ultra # 3#6H
+256 2024 yes : Ultra # 2##[|K|KF|F|T]
+96 2024 yes : Core # 1##U, Core # 2##[U|H]
+64 2026 yes : Core # 3##
+8 2013 no : Celeron N2###, Celeron N3###, Celeron CPU N2###, Celeron CPU N3###
+8 2017 yes : N40##, N41##, N50##, J50##
+16 2021 yes : N45##, N51##, N60##
+32 2023 yes : N97
+16 2023 yes : N95, N100, N150, N200, N250, i3-N300, i3-N305, N350, N355
+32 2017 yes : 4415U
+16 2019 yes : 44##Y, 6500Y
+64 2019 yes : Gold 5405U, Gold 6405U, 4205U, 5205U
+64 2020 yes : Gold 7505, Celeron 6305
+64 2022 yes : Gold 8505, Celeron 7305
+32 2013 no : i#-4###[|K|S|T], G18##
+64 2015 no : i#-6###[|K|T], i#-7###[|K|T], G39##
+64 2017 yes : i3-8###[|K|T], i3-9###[|K|KF|F|T], G49##, G54##
+128 2017 yes : i#-8###[|K|T], i#-9###[|K|KF|KS|F|T]
+128 2020 yes : i#-10###[|K|KF|F|T], i#-11###[|K|KF|F|T], G59##, G64##
+128 2021 yes : i#-12###[|K|KF|KS|F|T], G6900, G7400
+192 2022 yes : i#-13###[|K|KF|KS|F|T], i#-14###[|K|KF|KS|F|T]
+0 2017 no : Ryzen # 2#00U, Ryzen 5 2600H, Ryzen 7 2800H
+0 2019 yes : Ryzen # 3###[U|H], 3050U, 3150U
+0 2020 yes : Ryzen # 4###[U|H|HS]
+64 2022 yes : Ryzen # 54#5U, Ryzen # 56#5U, Ryzen # 58#5U
+0 2021 yes : Ryzen # 5###[U|H|HS|HX]
+64 2022 yes : Ryzen # 6###[U|H|HS|HX]
+16 2022 yes : Ryzen # 7#20U, 7120U, 7220U
+16 2025 yes : Ryzen 3 30, Ryzen 5 40
+64 2023 yes : Ryzen # 7#30U, Ryzen # 7#35[U|HS], Ryzen 5 7533HS, Ryzen 7 7736U
+256 2023 yes : Ryzen # 7#40[U|HS], Ryzen 7 7445HS, Ryzen 5 7445HS, Ryzen 5 7545U
+64 2023 yes : Ryzen # 7###[HX|HX3D]
+64 2025 yes : Ryzen # 8###HX
+96 2025 yes : Ryzen # 9###[HX|HX3D]
+256 2023 yes : Ryzen 7 8845HS, Ryzen 7 8745HS
+96 2023 yes : Ryzen # 8#40[U|HS], Ryzen 9 8945HS, Ryzen # 2##
+64 2025 yes : Ryzen # 110, Ryzen # 130, Ryzen # 150, Ryzen # 160, Ryzen # 170
+96 2026 yes : Ryzen # 1##
+256 2024 yes : Ryzen AI # 3##, Ryzen AI # HX 3##
+256 2026 yes : Ryzen AI # 4##[|G|GE], Ryzen AI # HX 4##, Ryzen 5 439, Ryzen 7 449
+64 2025 yes : Ryzen AI Max 380
+128 2025 yes : Ryzen AI Max 3##, Ryzen AI Max+ 3##
+192 2026 yes : Ryzen AI Max 4##, Ryzen AI Max+ 4##
+0 2017 no : Ryzen # 1###[|X], Ryzen # 2#00[G|GE]
+0 2018 yes : Ryzen # 2###[|E|X]
+64 2019 yes : Ryzen # 3###[G|GE]
+128 2019 yes : Ryzen # 3###[|X|XT]
+128 2020 yes : Ryzen # 4###[G|GE], Ryzen # 4#00
+128 2022 yes : Ryzen 5 5500
+0 2021 yes : Ryzen # 5###[G|GE|GT], Ryzen 7 5700
+128 2020 yes : Ryzen # 5###[|X|XT|F|X3D]
+128 2022 yes : Ryzen # 7###[|F|X|X3D]
+96 2024 yes : Ryzen 5 8500G
+0 2024 yes : Ryzen 5 8500GE, Ryzen 5 8505G
+256 2024 yes : Ryzen # 8###[G|GE|F]
+256 2024 yes : Ryzen # 9###[|F|X|X3D]
+64 2024 yes : X1E#####, X1P#####, X126###
