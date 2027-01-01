@@ -26,7 +26,7 @@ use windows_sys::Win32::System::LibraryLoader::*;
 use windows_sys::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock};
 use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
 use windows_sys::Win32::UI::Controls::*;
-use windows_sys::Win32::UI::HiDpi::GetDpiForWindow;
+use windows_sys::Win32::UI::HiDpi::{GetDpiForWindow, GetSystemMetricsForDpi};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
 use windows_sys::Win32::UI::Shell::*;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
@@ -392,8 +392,8 @@ fn layout(window: HWND) {
         MoveWindow(computer, w - pad * 2 - px(280), h - pad - line, px(160), line, 1);
         MoveWindow(online, w - pad - px(140), h - pad - line, px(140), line, 1);
         MoveWindow(end, w - pad - px(120), h - pad - line, px(120), line, 1);
-        let bar = GetSystemMetrics(SM_CXVSCROLL);
-        for (i, width) in [(left - px(360) - bar).max(px(120)), px(70), px(90), px(80), px(120)].into_iter().enumerate() {
+        let bar = GetSystemMetricsForDpi(SM_CXVSCROLL, GetDpiForWindow(window));
+        for (i, width) in [(left - px(70) - px(90) - px(80) - px(120) - bar).max(px(120)), px(70), px(90), px(80), px(120)].into_iter().enumerate() {
             SendMessageW(list, LVM_SETCOLUMNWIDTH, i, width as LPARAM);
         }
         for (i, width) in [px(150), (panel - pad - px(150) - bar).max(0)].into_iter().enumerate() {
