@@ -42,6 +42,7 @@ const COPY: i32 = 7;
 const TASKS: i32 = 8;
 const PARTS: i32 = 9;
 const ONLINE: i32 = 10;
+const COPY_ALL: i32 = 11;
 const EVERY_MS: u32 = 1000;
 /// `SS_RIGHT | SS_CENTERIMAGE`, which the windows-sys crate does not have.
 const RIGHT_AND_MIDDLE: u32 = 0x202;
@@ -95,6 +96,8 @@ struct State {
     /// The lines of the panel, with long ones cut to its width.
     lines: Vec<Line>,
     whole: Vec<Line>,
+    /// Which one of `whole` each of `lines` is a part of.
+    origins: Vec<usize>,
     /// What the list asks for is copied here, because it reads the text after the answer.
     text: Vec<u16>,
 }
@@ -222,7 +225,7 @@ fn shortcut(msg: &MSG) -> bool {
                 SendMessageW(find, EM_SETSEL, 0, -1);
             }
             VK_DELETE if msg.hwnd == list => end_selected(window),
-            VK_C if ctrl && msg.hwnd == facts => copy_facts(window),
+            VK_C if ctrl && msg.hwnd == facts => copy_facts(window, false),
             VK_DOWN if msg.hwnd == find => drop(SetFocus(list)),
             VK_ESCAPE if GetWindowTextLengthW(find) > 0 => drop(SetWindowTextW(find, [0].as_ptr())),
             VK_ESCAPE if selected().is_some() => show_computer(),
@@ -248,7 +251,7 @@ fn create(window: HWND) {
         let total = child("STATIC", "", RIGHT_AND_MIDDLE, 0);
         let style = LVS_REPORT | LVS_OWNERDATA | LVS_SHOWSELALWAYS | LVS_SINGLESEL | LVS_SHAREIMAGELISTS;
         let list = child("SysListView32", "Programs", WS_TABSTOP | style, LIST);
-        let facts = child("SysListView32", "Details", WS_TABSTOP | LVS_REPORT | LVS_OWNERDATA | LVS_SINGLESEL | LVS_NOCOLUMNHEADER, FACTS);
+        let facts = child("SysListView32", "Details", WS_TABSTOP | LVS_REPORT | LVS_OWNERDATA | LVS_SHOWSELALWAYS | LVS_NOCOLUMNHEADER, FACTS);
         let computer = child("BUTTON", "Show this computer", WS_TABSTOP, COMPUTER);
         let end = child("BUTTON", "End program", WS_TABSTOP, END);
         let online = child("BUTTON", "Look up online", WS_TABSTOP, ONLINE);
@@ -299,6 +302,7 @@ fn create(window: HWND) {
             parts: Computer::default(),
             lines: Vec::new(),
             whole: Vec::new(),
+            origins: Vec::new(),
             text: Vec::new(),
         }));
         paint_colors();
@@ -530,13 +534,17 @@ fn show_facts() {
             };
             let dc = GetDC(facts);
             let old = SelectObject(dc, font);
-            s.lines = s.whole.iter().flat_map(|line| fold(dc, line, width)).collect();
+            let parts = s.whole.iter().enumerate().flat_map(|(i, line)| fold(dc, line, width).into_iter().map(move |part| (i, part)));
+            (s.origins, s.lines) = parts.unzip();
             SelectObject(dc, old);
             ReleaseDC(facts, dc);
             (s.lines.len(), s.whole.first() != title.as_ref())
         });
         SendMessageW(facts, LVM_SETITEMCOUNT, count, (LVSICF_NOSCROLL | LVSICF_NOINVALIDATEALL) as LPARAM);
         if other {
+            let mut item: LVITEMW = std::mem::zeroed();
+            item.stateMask = LVIS_SELECTED | LVIS_FOCUSED;
+            SendMessageW(facts, LVM_SETITEMSTATE, usize::MAX, &raw const item as LPARAM);
             SendMessageW(facts, LVM_ENSUREVISIBLE, 0, 0);
         }
         InvalidateRect(facts, null(), 0);
@@ -576,12 +584,25 @@ fn show_computer() {
     show_facts();
 }
 
-fn copy_facts(window: HWND) {
-    let text = STATE.with_borrow(|s| s.as_ref().map(|s| s.whole.iter().map(|(label, value)| match (&label[..], &value[..]) {
-        (label, "") => format!("\r\n{label}\r\n"),
-        (label, value) => format!("{label}: {value}\r\n"),
-    }).collect::<String>()));
-    let text = wide(text.unwrap_or_default().trim());
+/// The places in `whole` of what is selected in the panel.
+fn chosen_facts() -> Vec<usize> {
+    let Some(facts) = STATE.with_borrow(|s| s.as_ref().map(|s| s.facts)) else { return Vec::new() };
+    let next = |after: isize| unsafe { SendMessageW(facts, LVM_GETNEXTITEM, after as usize, LVNI_SELECTED as LPARAM) };
+    let rows: Vec<isize> = std::iter::successors(Some(next(-1)), |&row| Some(next(row))).take_while(|&row| row >= 0).collect();
+    STATE.with_borrow(|s| {
+        let mut chosen: Vec<usize> = s.iter().flat_map(|s| rows.iter().filter_map(|&row| s.origins.get(row as usize).copied())).collect();
+        chosen.dedup();
+        chosen
+    })
+}
+
+fn copy_facts(window: HWND, all: bool) {
+    let chosen = chosen_facts();
+    let text = STATE.with_borrow(|s| s.as_ref().map(|s| if all { program::all_as_text(&s.whole) } else { program::as_text(&s.whole, &chosen) })).unwrap_or_default();
+    if text.is_empty() {
+        return;
+    }
+    let text = wide(&text);
     unsafe {
         if OpenClipboard(window) == 0 {
             return;
@@ -760,7 +781,10 @@ fn facts_menu(window: HWND) {
         let mut at = POINT::default();
         GetCursorPos(&mut at);
         let menu = CreatePopupMenu();
-        AppendMenuW(menu, MF_STRING, COPY as usize, wide("Copy all details\tCtrl+C").as_ptr());
+        if !chosen_facts().is_empty() {
+            AppendMenuW(menu, MF_STRING, COPY as usize, wide("Copy\tCtrl+C").as_ptr());
+        }
+        AppendMenuW(menu, MF_STRING, COPY_ALL as usize, wide("Copy all details").as_ptr());
         TrackPopupMenu(menu, TPM_RIGHTBUTTON, at.x, at.y, 0, window, null());
         DestroyMenu(menu);
     }
@@ -869,7 +893,8 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
                 (END, _) => end_selected(hwnd),
                 (PLACE, _) => show_in_folder(hwnd),
                 (COMPUTER, _) => show_computer(),
-                (COPY, _) => copy_facts(hwnd),
+                (COPY, _) => copy_facts(hwnd, false),
+                (COPY_ALL, _) => copy_facts(hwnd, true),
                 (TASKS, BN_CLICKED) => open_tab(false),
                 (PARTS, BN_CLICKED) => open_tab(true),
                 (ONLINE, _) => look_up_online(),

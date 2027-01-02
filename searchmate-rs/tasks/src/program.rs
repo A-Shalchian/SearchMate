@@ -22,6 +22,34 @@ pub fn line(label: &str, value: impl Into<String>) -> Line {
     (label.to_owned(), value.into())
 }
 
+pub fn all_as_text(lines: &[Line]) -> String {
+    let text: String = lines.iter().map(|(label, value)| match (&label[..], &value[..]) {
+        (label, "") => format!("\r\n{label}\r\n"),
+        ("", value) => format!("{value}\r\n"),
+        (label, value) => format!("{label}: {value}\r\n"),
+    }).collect();
+    text.trim().to_owned()
+}
+
+/// One line gives only its value, ready to paste in a search. A heading stands for everything below it.
+pub fn as_text(lines: &[Line], chosen: &[usize]) -> String {
+    let is_heading = |i: usize| lines[i].1.is_empty();
+    match *chosen {
+        [one] if !is_heading(one) => return lines[one].1.clone(),
+        _ => {}
+    }
+    let mut all: Vec<usize> = Vec::new();
+    for &i in chosen {
+        all.push(i);
+        if is_heading(i) {
+            all.extend((i + 1..lines.len()).take_while(|&next| !is_heading(next)));
+        }
+    }
+    all.sort_unstable();
+    all.dedup();
+    all_as_text(&all.into_iter().map(|i| lines[i].clone()).collect::<Vec<_>>())
+}
+
 /// The part that stays the same while a program runs, so it is read only once.
 #[derive(Default)]
 pub struct About {

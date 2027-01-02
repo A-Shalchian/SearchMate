@@ -325,3 +325,14 @@ fn tells_about_the_parts() {
     assert!(place("Computer") == 0 && place("Size") < place("What you can change"));
     assert_eq!(for_address("A b&c"), "A%20b%26c");
 }
+
+#[test]
+fn copies_only_what_is_selected() {
+    let lines = [line("Memory", ""), line("Together", "16 GB"), line("Place 1", "8 GB"), line("Drives", ""), line("Name", "WD")];
+    assert_eq!(as_text(&lines, &[2]), "8 GB");
+    assert_eq!(as_text(&lines, &[2, 4]), "Place 1: 8 GB\r\nName: WD");
+    assert_eq!(as_text(&lines, &[0]), "Memory\r\nTogether: 16 GB\r\nPlace 1: 8 GB");
+    assert_eq!(as_text(&lines, &[0, 1]), as_text(&lines, &[0]));
+    assert_eq!(as_text(&lines, &[]), "");
+    assert!(all_as_text(&lines).ends_with("Drives\r\nName: WD"));
+}
