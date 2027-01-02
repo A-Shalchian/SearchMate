@@ -266,8 +266,7 @@ impl Hardware {
             memory_used: used * 100 / total.max(1),
             board,
         };
-        let mut lines = advice(&found);
-        lines.push(line("Computer", ""));
+        let mut lines = vec![line("Computer", "")];
         lines.extend(parts.system.iter().cloned());
         lines.push(line("Processor", ""));
         lines.extend(parts.processor.iter().cloned());
@@ -301,6 +300,7 @@ impl Hardware {
             lines.push(line("Network cards", ""));
             lines.extend(cards.into_iter().map(|c| line("Name", c)));
         }
+        lines.extend(advice(&found));
         let search = format!("{} {} {} maximum memory upgrade", parts.maker(), parts.family(), parts.model());
         Hardware { lines, search }
     }

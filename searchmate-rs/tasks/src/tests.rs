@@ -321,6 +321,7 @@ fn tells_about_the_parts() {
     for line in &hardware.lines {
         println!("{:22} {}", line.0, line.1);
     }
-    assert!(hardware.lines.iter().any(|l| l.0 == "Size"));
+    let place = |label: &str| hardware.lines.iter().position(|l| l.0 == label).unwrap();
+    assert!(place("Computer") == 0 && place("Size") < place("What you can change"));
     assert_eq!(for_address("A b&c"), "A%20b%26c");
 }
